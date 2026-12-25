@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 
 import { chromium } from 'playwright';
 
-import { check, type CheckResult, type Mapping } from './check.ts';
+import { check, checkFiles, type CheckResult, type Mapping } from './check.ts';
 import type { FigmaNode } from './figma.ts';
 import { measure, usedFonts } from './measure.ts';
 import { renderReport } from './report.ts';
@@ -61,24 +64,41 @@ const box = (id: string, y: number, changes: Partial<FigmaNode> = {}): FigmaNode
   ...changes,
 });
 
+const viewport = { width: 400, height: 300 };
+const urlOf = (body: string) => {
+  const html = `<!doctype html><meta charset="utf-8"><style>
+    * { box-sizing: border-box; margin: 0 }
+    main { width: 400px; height: 300px; background: #fff; font: 16px/20.4px sans-serif; color: #000 }
+    </style><main data-figma-id="1:1">${body}</main>`;
+  return `data:text/html,${encodeURIComponent(html)}`;
+};
+
+/** 시안 그림을 대신할, body를 그린 PNG */
+async function draw(body: string): Promise<Buffer> {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport });
+    await page.goto(urlOf(body));
+    return await page.screenshot();
+  } finally {
+    await browser.close();
+  }
+}
+
 async function run(
   design: FigmaNode,
   body: string,
   mapping?: Mapping,
   fonts?: Record<string, string>,
-  states?: { hover?: string; focus?: string },
+  extra?: { hover?: string; focus?: string; image?: Buffer },
 ): Promise<CheckResult> {
-  const html = `<!doctype html><meta charset="utf-8"><style>
-    * { box-sizing: border-box; margin: 0 }
-    main { width: 400px; height: 300px; background: #fff; font: 16px/20.4px sans-serif; color: #000 }
-    </style><main data-figma-id="1:1">${body}</main>`;
   return check({
-    url: `data:text/html,${encodeURIComponent(html)}`,
+    url: urlOf(body),
     document: design,
-    viewport: { width: 400, height: 300 },
+    viewport,
     mapping,
     fonts,
-    ...states,
+    ...extra,
   });
 }
 
@@ -258,6 +278,58 @@ describe('check', { concurrency: 4 }, () => {
     const design = page([box('1:2', 0)]);
     await assert.rejects(run(design, '', {}, {}, { hover: '7:7' }), /시안에 없거나 숨겨져 있습니다: 7:7/);
     await assert.rejects(run(design, '', {}, {}, { focus: '1:2' }), /1:2.*0개 연결됨/);
+  });
+
+  it('아이콘은 그것을 담은 요소의 자리에서 그림으로 비교한다', async () => {
+    const icon = (id: string, x: number) => {
+      const vector = { id: `${id}1`, name: id, type: 'VECTOR', ...rect(x, 20, 10, 10), strokes: [solid(0, 0, 0)] };
+      return box(id, 0, { ...rect(x, 20, 18, 18), children: [vector] });
+    };
+    const design = page([icon('1:2', 20), icon('1:3', 60)]);
+    const svg = (id: string, x: number, path: string, color = '#6e6e73') =>
+      `<svg data-figma-id="${id}" width="18" height="18" style="position:absolute;top:20px;left:${x}px"
+        fill="none" stroke="${color}" stroke-width="1.5"><path d="${path}"/></svg>`;
+    const house = 'M2.6 6.8 9 2.2l6.4 4.6v8.6H2.6z';
+    const withDoor = `${house}M7.5 15.4v-3.5h3v3.5`;
+    const image = await draw(svg('1:2', 20, withDoor) + svg('1:3', 60, house));
+
+    const moved = await run(design, svg('1:2', 26, withDoor) + svg('1:3', 60, house), {}, {}, { image });
+    assert.deepEqual([paths(moved, 'fail'), moved.unmappedOther], [['1:2 box.x'], 0]);
+    const wrong = svg('1:2', 20, house) + svg('1:3', 60, house, '#776e73');
+    assert.deepEqual(paths(await run(design, wrong, {}, {}, { image }), 'fail'), ['1:2 pixels', '1:3 pixels']);
+  });
+
+  it('그라데이션은 위에 놓인 글자를 빼고 비교하고, 비교하지 못하면 미검사로 남긴다', async () => {
+    const gradient = { type: 'GRADIENT_LINEAR', blendMode: 'NORMAL' };
+    const design = page([box('1:2', 0, { fills: [gradient] }), text('1:3', 10, 10)]);
+    const html = (color: string, textColor = '#000') => `<div data-figma-id="1:2" style="width:100px;height:40px;padding:10px;
+      background:linear-gradient(${color},#04c)"><p data-figma-id="1:3" style="color:${textColor}">Save</p></div>`;
+    const image = await draw(html('#2a7'));
+
+    const same = await run(design, html('#2a7', '#fff'), {}, {}, { image });
+    assert.deepEqual([paths(same, 'fail'), paths(same, 'unchecked')], [['1:3 typography.color'], []]);
+    assert.deepEqual(paths(await run(design, html('#3a7'), {}, {}, { image }), 'fail'), ['1:2 pixels']);
+
+    const skip = { '1:2': { skip: { pixels: '배경이 매번 바뀜' } } };
+    assert.deepEqual(paths(await run(design, html('#3a7'), skip, {}, { image }), 'fail'), []);
+    const shrunk = Buffer.from(image);
+    shrunk.writeUInt32BE(200, 16);
+    for (const unusable of [undefined, shrunk]) {
+      const result = await run(design, html('#2a7'), {}, {}, { image: unusable });
+      assert.ok(paths(result, 'unchecked').includes('1:2 pixels'));
+    }
+  });
+
+  it('시안 JSON 옆에 저장된 그림을 읽는다', async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'pxlint-'));
+    t.after(() => rm(dir, { recursive: true }));
+    const snapshot = join(dir, 'design.json');
+    const image = { type: 'IMAGE', blendMode: 'NORMAL' };
+    await writeFile(snapshot, JSON.stringify({ document: page([box('1:2', 0, { fills: [image] })]) }));
+    const html = (color: string) => `<div data-figma-id="1:2" style="width:100px;height:40px;background:${color}"></div>`;
+    await writeFile(join(dir, 'design.png'), await draw(html('#2a7')));
+    assert.deepEqual(paths(await checkFiles({ url: urlOf(html('#2a7')), snapshot }), 'fail'), []);
+    assert.deepEqual(paths(await checkFiles({ url: urlOf(html('#c33')), snapshot }), 'fail'), ['1:2 pixels']);
   });
 
   it('위치를 잴 기준이 없거나 매핑이 시안과 맞지 않으면 멈춘다', async () => {

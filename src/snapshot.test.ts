@@ -68,6 +68,22 @@ describe('pull', () => {
     assert.ok(!saved.includes('secret-token'));
   });
 
+  it('아이콘이나 그림이 있는 시안은 그림도 저장하고, 그림 주소에는 토큰을 보내지 않는다', async () => {
+    const drawing = { ...document, children: [{ id: '1:5', name: 'Icon', type: 'VECTOR', fills: [ink] }] };
+    const image = 'https://images.example.com/1.png';
+    let images: Record<string, string | null> = { '1:2': image };
+    const api = mock.method(globalThis, 'fetch', async (url: string) => {
+      if (url === image) return new Response('png');
+      return Response.json(url.includes('/images/') ? { images } : { nodes: { '1:2': { document: drawing } } });
+    });
+    const path = await pull(LINK, 'secret-token', dir);
+    assert.equal(await readFile(path.replace('.json', '.png'), 'utf8'), 'png');
+    assert.deepEqual(api.mock.calls.at(-1)!.arguments, [image]);
+
+    images = { '1:2': null };
+    await assert.rejects(pull(LINK, 't', dir), /1:2 레이어를 그림으로 만들지 못했습니다/);
+  });
+
   it('실패 이유를 알려준다', async () => {
     respond({ err: 'Invalid token' }, { status: 403 });
     await assert.rejects(pull(LINK, 't', dir), /403.*토큰.*\n.*Invalid token/);

@@ -48,6 +48,7 @@ const CSS_NAMES: Record<string, string> = {
   'box.x': '가로 위치',
   'box.y': '세로 위치',
   gap: '앞 요소와의 간격',
+  pixels: '그림',
   'fill.background': 'background-color',
 };
 

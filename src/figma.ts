@@ -140,6 +140,14 @@ export function toStyleSpec(node: FigmaNode, frame: FigmaNode): StyleSpec {
   return spec;
 }
 
+/** 수치로 나타낼 수 없어 그림으로 비교할 레이어인지. 아이콘 도형, 이미지, 그라데이션이다. */
+export function isGraphic(node: FigmaNode): boolean {
+  if (node.type === 'TEXT') return false;
+  const paints = [...visiblePaints(node.fills), ...visiblePaints(node.strokes)];
+  const isShape = !CSS_BOX_TYPES.has(node.type) && !CONTAINER_TYPES.has(node.type);
+  return isShape ? paints.length > 0 : paints.some(({ color }) => !color);
+}
+
 export function isHugText({ type, style, layoutSizingHorizontal }: FigmaNode): boolean {
   return type === 'TEXT' && (layoutSizingHorizontal === 'HUG' || style?.textAutoResize === 'WIDTH_AND_HEIGHT');
 }
