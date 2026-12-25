@@ -6,7 +6,7 @@ import { parseArgs, stripVTControlCharacters } from 'node:util';
 
 import { checkFiles } from './check.ts';
 import { CONFIG_PATH, DIR, loadConfig, type CheckInput } from './config.ts';
-import { isFailed, renderHtml, type Screen } from './html-report.ts';
+import { countVerdicts, renderHtml, type Screen, verdictOfScreen } from './html-report.ts';
 import { serveMcp } from './mcp.ts';
 import { renderReport } from './report.ts';
 import { NO_TOKEN, pull, readToken, writeSpecs } from './snapshot.ts';
@@ -87,9 +87,8 @@ async function checkAll() {
     console.log('');
   }
   await saveReport(screens);
-  const failed = screens.filter(isFailed).length;
-  console.log(`전체 화면 ${screens.length}개: 통과 ${screens.length - failed}, 실패 ${failed}`);
-  if (failed > 0) process.exitCode = 1;
+  console.log(`전체 화면 ${screens.length}개: ${countVerdicts(screens)}`);
+  if (screens.some((screen) => verdictOfScreen(screen) === 'fail')) process.exitCode = 1;
 }
 
 function detailsOf({ snapshot, viewport, hover, focus }: CheckInput): string {

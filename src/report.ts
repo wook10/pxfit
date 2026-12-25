@@ -1,8 +1,11 @@
-import type { CheckResult } from './check.ts';
-import type { Finding } from './compare.ts';
+import { verdictOf, type CheckResult, type Verdict } from './check.ts';
+import type { Finding, Status } from './compare.ts';
 import { formatColor, isRGBA, type Leaf } from './spec.ts';
 
-export function renderReport({ counts, layers, unmapped, unmappedOther }: CheckResult): string {
+export const VERDICTS: Record<Verdict, string> = { pass: '통과', review: '확인 필요', fail: '실패' };
+
+export function renderReport(result: CheckResult): string {
+  const { counts, layers, unmapped, unmappedOther } = result;
   const lines: string[] = [];
 
   const brokenFonts = layers.flatMap(({ name, findings }) =>
@@ -21,18 +24,22 @@ export function renderReport({ counts, layers, unmapped, unmappedOther }: CheckR
     for (const finding of failed) lines.push(`  ${describe(finding, origin)}`);
   }
 
-  const unchecked = layers.flatMap(({ id, name, findings }) =>
-    findings.filter(({ status }) => status === 'unchecked').map(({ path, reason }) => `  ${name} (${id}) ${path}: ${reason}`),
-  );
-  if (unchecked.length > 0) lines.push('미검사', ...unchecked);
+  const list = (title: string, wanted: Status) => {
+    const found = layers.flatMap(({ id, name, findings }) =>
+      findings.filter(({ status }) => status === wanted).map(({ path, reason }) => `  ${name} (${id}) ${path}: ${reason}`),
+    );
+    if (found.length > 0) lines.push(title, ...found);
+  };
+  list('참고 (이유가 있어 비교하지 않음)', 'note');
+  list('미검사 (직접 확인해야 함)', 'unchecked');
 
   if (unmapped.length > 0) {
-    lines.push('연결 안 됨 (검사하지 않음)', ...unmapped.map(({ id, name }) => `  ${name} (${id})`));
+    lines.push('연결 안 됨 (직접 확인해야 함)', ...unmapped.map(({ id, name }) => `  ${name} (${id})`));
   }
 
   lines.push(
-    `${counts.fail > 0 ? '실패' : '통과'}: 통과 ${counts.pass}, 실패 ${counts.fail}, 미검사 ${counts.unchecked}, ` +
-      `연결 안 된 레이어 ${unmapped.length} (그 밖의 도형과 빈 묶음 ${unmappedOther})`,
+    `${VERDICTS[verdictOf(result)]}: 통과 ${counts.pass}, 실패 ${counts.fail}, 미검사 ${counts.unchecked}, 참고 ${counts.note}, ` +
+      `연결 안 된 레이어 ${unmapped.length} (빈 묶음 ${unmappedOther})`,
   );
   return lines.join('\n');
 }

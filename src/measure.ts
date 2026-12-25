@@ -11,9 +11,15 @@ export interface Rect {
 
 /** 화면에서 잰 요소 하나. 위치는 페이지 왼쪽 위에서 잰다. */
 export interface Measured {
+  /** 셀렉터가 달라도 같은 요소면 같은 번호 */
+  key: number;
   box: Rect;
   /** 글자가 실제로 차지한 영역. 높이는 행간까지 넣는다. */
   text?: Rect;
+  /** 글자가 그려진 줄 수 */
+  lines: number;
+  /** 요소에 담긴 글자 */
+  content: string;
   /** text의 세로 위치가 틀릴 수 있는 px. 크롬은 글자 사각형을 정수 위치에 맞춘다. */
   textError: number;
   /** 조상까지 곱한 값 */
@@ -33,8 +39,6 @@ export interface Measured {
   lineHeight?: number;
   letterSpacing: number;
   color: RGBA;
-  /** data-figma-id에 레이어를 여러 개 적었는지 */
-  isShared: boolean;
 }
 
 export interface UsedFont {
@@ -115,6 +119,8 @@ async function nodeIdOf(cdp: CDPSession, locator: Locator): Promise<number> {
 
 // 브라우저 안에서 실행되므로 이 함수 밖의 값은 쓸 수 없다.
 function measureInPage(elements: Element[]): Measured[] {
+  const store = globalThis as typeof globalThis & { __pxlintMeasured?: Element[] };
+  const measured = (store.__pxlintMeasured ??= []);
   const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
 
   const toColor = (css: string): RGBA => {
@@ -135,7 +141,7 @@ function measureInPage(elements: Element[]): Measured[] {
     height: bottom - top,
   });
 
-  const measureText = (element: Element, lineHeight: number | undefined, letterSpacing: number): Rect | undefined => {
+  const measureText = (element: Element, lineHeight: number | undefined, letterSpacing: number): { rect: Rect; lines: number } | undefined => {
     const rects: DOMRect[] = [];
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
@@ -148,13 +154,17 @@ function measureInPage(elements: Element[]): Measured[] {
     if (!first) return undefined;
     // 글자 사각형에는 행간이 빠져 있어 위아래로 반씩 더한다.
     const leading = lineHeight === undefined ? 0 : (lineHeight - first.height) / 2;
-    return toRect(
+    const rect = toRect(
       Math.min(...rects.map(({ left }) => left)),
       Math.min(...rects.map(({ top }) => top)) - leading,
       // CSS 자간은 마지막 글자 뒤에도 붙지만 피그마 글자 폭에는 없다.
       Math.max(...rects.map(({ right }) => right)) - letterSpacing,
       Math.max(...rects.map(({ bottom }) => bottom)) + leading,
     );
+    // 한 줄 안에서도 글자 크기가 섞이면 위치가 조금씩 다르므로, 가운데가 반 줄 넘게 떨어져야 다른 줄로 센다.
+    const centers = rects.map(({ top, bottom }) => (top + bottom) / 2).sort((a, b) => a - b);
+    const lines = 1 + centers.filter((center, i) => i > 0 && center - centers[i - 1]! > first.height / 2).length;
+    return { rect, lines };
   };
 
   /** 요소의 글자 줄만 담은 상자의 세로 범위. 다른 것도 담겨 있으면 undefined다. */
@@ -214,10 +224,14 @@ function measureInPage(elements: Element[]): Measured[] {
     const background = toColor(style.backgroundColor);
     const lineHeight = style.lineHeight === 'normal' ? undefined : parseFloat(style.lineHeight);
     const letterSpacing = style.letterSpacing === 'normal' ? 0 : parseFloat(style.letterSpacing);
-    const text = measureText(element, lineHeight, letterSpacing);
+    const { rect: text, lines = 0 } = measureText(element, lineHeight, letterSpacing) ?? {};
     const line = text && lineBox(element, text);
+    if (!measured.includes(element)) measured.push(element);
     return {
+      key: measured.indexOf(element),
       box,
+      lines,
+      content: element.textContent ?? '',
       text: text && { ...text, ...line },
       textError: text && !line ? 0.5 : 0,
       opacity,
@@ -242,7 +256,6 @@ function measureInPage(elements: Element[]): Measured[] {
       lineHeight,
       letterSpacing,
       color: toColor(style.color),
-      isShared: /\S\s+\S/.test(element.getAttribute('data-figma-id') ?? ''),
     };
   });
 }

@@ -3,9 +3,9 @@ import { readFile } from 'node:fs/promises';
 
 import { chromium, type CDPSession, type Page } from 'playwright';
 
-import { compareSpecs, type Finding, type Status } from './compare.ts';
+import { compareSpecs, DEFAULT_TOLERANCE, type Finding, type Status } from './compare.ts';
 import type { CheckInput } from './config.ts';
-import { hasLineHeight, isDrawn, isGraphic, isHugText, textRounding, toStyleSpec, type FigmaNode } from './figma.ts';
+import { hasLineHeight, isDrawn, isGraphic, isHugText, isPicture, isSingleLine, textRounding, toStyleSpec, type FigmaNode } from './figma.ts';
 import { forceStates, measure, settle, usedFonts, type Measured, type Rect, type UsedFont } from './measure.ts';
 import { comparePixels, type PixelResult, type Region } from './pixels.ts';
 import { imagePathOf, type Snapshot } from './snapshot.ts';
@@ -14,9 +14,10 @@ import type { StyleSpec } from './spec.ts';
 /**
  * 레이어 ID → 셀렉터. data-figma-id를 넣을 수 없거나 같은 요소가 반복될 때 쓴다.
  * 순번은 ".item >> nth=1"처럼 Playwright 셀렉터로 적는다.
- * skip에는 비교하지 않을 경로와 이유를 적는다.
+ * skip에는 비교하지 않을 경로와 이유를 적는다. 이유만 적으면 레이어를 안쪽까지 비교하지 않는다.
  */
-export type Mapping = Record<string, string | { selector?: string; skip?: Record<string, string> }>;
+type MappingEntry = { selector?: string; skip?: string | Record<string, string> };
+export type Mapping = Record<string, string | MappingEntry>;
 
 export interface LayerResult {
   id: string;
@@ -32,12 +33,20 @@ export interface LayerResult {
 export interface CheckResult {
   counts: Record<Status, number>;
   layers: LayerResult[];
-  /** 화면 요소와 연결되지 않은 레이어 중 글자나 칠이 있는 것 */
+  /** 화면 요소와 연결되지 않은 레이어 중 글자, 칠, 도형이 있는 것 */
   unmapped: { id: string; name: string }[];
-  /** 연결되지 않은 도형과, 칠이 없는 묶음의 수 */
+  /** 연결되지 않은 빈 묶음의 수 */
   unmappedOther: number;
   /** 화면을 찍은 PNG와 저장된 시안 PNG */
   images: { rendered: Buffer; design: Buffer | undefined };
+}
+
+/** review는 틀린 값은 없지만 비교하지 못한 것이 남아 있다는 뜻이다. */
+export type Verdict = 'pass' | 'review' | 'fail';
+
+export function verdictOf({ counts, unmapped }: CheckResult): Verdict {
+  if (counts.fail > 0) return 'fail';
+  return counts.unchecked > 0 || unmapped.length > 0 ? 'review' : 'pass';
 }
 
 export interface CheckOptions {
@@ -47,7 +56,7 @@ export interface CheckOptions {
   mapping?: Mapping;
   /** 시안 글꼴 → 화면에서 일부러 대신 쓰는 글꼴 */
   fonts?: Record<string, string>;
-  /** 시안 전체를 1배로 그린 PNG. 없으면 아이콘과 그림은 미검사로 남긴다. */
+  /** 시안 전체를 1배로 그린 PNG. 없으면 아이콘은 미검사로 남긴다. */
   image?: Buffer;
   /** 마우스를 올린 모습으로 잴 레이어 ID */
   hover?: string;
@@ -109,14 +118,18 @@ export async function check(options: CheckOptions): Promise<CheckResult> {
     }
     const matches = await measureNodes(page, cdp, nodes, mapping);
     const rendered = await page.screenshot({ fullPage: true, animations: 'disabled' });
-    const regions = pixelRegions(document, matches);
-    let pixels: PixelFindings = new Map(regions.map(({ id }) => [id, '시안 그림이 없음. pull을 다시 실행해야 함']));
+    const { regions, excluded } = pixelRegions(document, matches);
+    let results = new Map<string, PixelResult | string>(regions.map(({ id }) => [id, '시안 그림이 없음. pull을 다시 실행해야 함']));
     if (image && regions.length > 0) {
       const masks = nodes.filter(({ type }) => type === 'TEXT').flatMap((node) => designRect(node, document) ?? []);
       const size = document.absoluteBoundingBox!;
-      const results = await comparePixels(browser, { design: image, rendered }, size, regions, masks);
-      pixels = results ?? new Map(regions.map(({ id }) => [id, '시안 그림의 크기가 시안과 다름']));
+      const compared = await comparePixels(browser, { design: image, rendered }, size, regions, masks);
+      results = compared ?? new Map(regions.map(({ id }) => [id, '시안 그림의 크기가 시안과 다름']));
     }
+    const pixels = new Map<string, Finding>([
+      ...excluded.map((id): [string, Finding] => [id, { path: 'pixels', status: 'note', reason: '이미지나 그라데이션은 비교하지 않음' }]),
+      ...[...results].map(([id, result]): [string, Finding] => [id, pixelFinding(result)]),
+    ]);
     return { ...compareTree(document, mapping, fonts, matches, pixels), images: { rendered, design: image } };
   } finally {
     await browser.close();
@@ -131,7 +144,7 @@ function drawnNodes(node: FigmaNode): FigmaNode[] {
   return isDrawn(node) ? [node, ...(node.children ?? []).flatMap(drawnNodes)] : [];
 }
 
-function entryOf(mapping: Mapping, id: string): { selector?: string; skip?: Record<string, string> } {
+function entryOf(mapping: Mapping, id: string): MappingEntry {
   const entry = mapping[id];
   return typeof entry === 'string' ? { selector: entry } : (entry ?? {});
 }
@@ -168,31 +181,33 @@ async function measureNodes(
   return matches;
 }
 
+function holdsUnmatchedGraphic(node: FigmaNode, matches: Map<string, Match>): boolean {
+  return (node.children ?? []).some(
+    (child) =>
+      isDrawn(child) && matches.get(child.id)?.elements.length !== 1 && (isGraphic(child) || holdsUnmatchedGraphic(child, matches)),
+  );
+}
+
 function designRect({ absoluteBoundingBox: box }: FigmaNode, root: FigmaNode): Rect | undefined {
   const origin = root.absoluteBoundingBox;
   return box && origin ? { ...box, x: box.x - origin.x, y: box.y - origin.y } : undefined;
 }
 
 /**
- * 그림으로 비교할 자리를 고른다. 아이콘은 안쪽 도형 대신 그것을 담은 요소만 연결하는 일이 많으므로,
+ * 아이콘을 그림으로 비교할 자리와, 이미지나 그라데이션이 들어 있어 비교하지 않을 레이어를 고른다.
+ * 아이콘은 안쪽 도형 대신 그것을 담은 요소만 연결하는 일이 많으므로,
  * 연결되지 않은 도형은 글자가 없는 가장 가까운 상자에서 비교한다.
  */
-function pixelRegions(root: FigmaNode, matches: Map<string, Match>): Region[] {
+function pixelRegions(root: FigmaNode, matches: Map<string, Match>): { regions: Region[]; excluded: string[] } {
   const isMatched = ({ id }: FigmaNode) => matches.get(id)?.elements.length === 1;
-  const drawnChildren = (node: FigmaNode) => (node.children ?? []).filter(isDrawn);
-  const holdsGraphic = (node: FigmaNode): boolean =>
-    drawnChildren(node).some((child) => !isMatched(child) && (isGraphic(child) || holdsGraphic(child)));
-
-  return drawnNodes(root).flatMap((node) => {
+  const drawings = drawnNodes(root).filter((node) => isMatched(node) && !hasText(node) && (isGraphic(node) || holdsUnmatchedGraphic(node, matches)));
+  const regions = drawings.flatMap((node) => {
     const [element] = matches.get(node.id)?.elements ?? [];
     const design = designRect(node, root);
-    if (!element || !design || !isMatched(node)) return [];
-    return isGraphic(node) || (holdsGraphic(node) && !hasText(node)) ? [{ id: node.id, design, rendered: element.box }] : [];
+    return element && design && !drawnNodes(node).some(isPicture) ? [{ id: node.id, design, rendered: element.box }] : [];
   });
+  return { regions, excluded: drawings.filter((node) => drawnNodes(node).some(isPicture)).map(({ id }) => id) };
 }
-
-/** 레이어 ID → 비교 결과나 비교하지 못한 이유 */
-type PixelFindings = Map<string, PixelResult | string>;
 
 // 이보다 적게 다르면 그리는 방식의 차이로 본다.
 const PIXEL_RATIO = 0.01;
@@ -211,7 +226,7 @@ function compareTree(
   mapping: Mapping,
   substitutes: Record<string, string>,
   matches: Map<string, Match>,
-  pixels: PixelFindings,
+  pixels: Map<string, Finding>,
 ): Omit<CheckResult, 'images'> {
   const rootCount = matches.get(root.id)?.elements.length ?? 0;
   if (rootCount !== 1) {
@@ -219,7 +234,9 @@ function compareTree(
       `시안 전체(${root.name}, ${root.id})를 화면 요소 하나와 연결해야 위치를 잴 수 있습니다(지금 ${rootCount}개 연결됨)`,
     );
   }
-  const result: Omit<CheckResult, 'images'> = { counts: { pass: 0, fail: 0, unchecked: 0 }, layers: [], unmapped: [], unmappedOther: 0 };
+  const result: Omit<CheckResult, 'images'> = { counts: { pass: 0, fail: 0, unchecked: 0, note: 0 }, layers: [], unmapped: [], unmappedOther: 0 };
+
+  const boxesOf = groupBoxes(root, matches);
 
   const visit = (
     node: FigmaNode,
@@ -227,7 +244,7 @@ function compareTree(
     parent?: FigmaNode,
     ancestor?: Placed,
     previous?: Placed,
-    isCovered = false,
+    covered?: 'all' | 'graphics',
   ): Placed | undefined => {
     const { selector: mapped, skip } = entryOf(mapping, node.id);
     const layer = { id: node.id, name: node.name, selector: selectorOf(mapping, node.id) };
@@ -235,18 +252,26 @@ function compareTree(
     const design = toStyleSpec(node, root);
     design.opacity = (design.opacity ?? 1) * parentOpacity;
     applySubstitutes(node, design, substitutes);
-    const pixelResult = pixels.get(node.id);
-    const isPictured = typeof pixelResult === 'object' && pixelResult.total > 0;
-    const coversChildren = isCovered || (isPictured && !hasText(node));
+    excludePictures(node, design);
+    const pictureFinding = pixels.get(node.id);
+    const isPictured = pictureFinding?.status === 'pass' || pictureFinding?.status === 'fail';
+    let coversChildren = isPictured ? 'all' : (covered ?? (pictureFinding && 'graphics'));
     let placed: Placed | undefined;
 
     const [element] = elements;
-    if (element && elements.length === 1) {
-      const rendered = toRenderedSpec(node, design, element, fonts);
+    if (typeof skip === 'string') {
+      result.layers.push({ ...layer, findings: [{ path: 'layer', status: 'note', reason: skip }] });
+      coversChildren = 'all';
+    } else if (element && elements.length === 1) {
+      const boxes = boxesOf.get(element.key) ?? [];
+      const isPaintedElsewhere = node.type !== 'TEXT' && mergePaints(node, design, boxes, root);
+      const rendered = toRenderedSpec(node, design, element, fonts, node.type === 'TEXT' && boxes.length > 0);
+      if (isPaintedElsewhere) dropPaints(rendered);
+      const isCentered = node.type === 'TEXT' && centerLine(node, design, rendered, element);
       const designBox = design.box as Rect | undefined;
       const renderedBox = rendered.box as Rect | undefined;
       if (designBox && renderedBox) {
-        const error = node.type === 'TEXT' && hasLineHeight(node) ? element.textError : 0;
+        const error = node.type === 'TEXT' && hasLineHeight(node) ? element.textError + (isCentered ? textRounding(node) / 2 : 0) : 0;
         placed = { node, design: designBox, rendered: renderedBox, error };
       }
       const origin = placed && placeRelative(design, rendered, placed, parent, ancestor, previous);
@@ -256,26 +281,28 @@ function compareTree(
         'box.y': error,
         gap: parent?.layoutMode === 'VERTICAL' ? error + (previous?.error ?? 0) : 0,
       };
-      design.unsupported = { ...design.unsupported, ...skip };
+      if (isCentered) for (const spec of [design, rendered]) spec.box = { ...spec.box, height: undefined };
+      design.excluded = { ...design.excluded, ...skip };
       // 그림으로 비교한 칠과 선은 수치로 비교하지 못했다고 다시 알리지 않는다.
       const isRedundant = ({ path, status }: Finding) =>
         isPictured && isGraphic(node) && status === 'unchecked' && /^(radius|fill|border)\b/.test(path) && !skip?.[path];
       const findings = compareSpecs(design, rendered).findings.filter((finding) => !isRedundant(finding));
-      if (pixelResult !== undefined) {
-        findings.push(skip?.pixels ? { path: 'pixels', status: 'unchecked', reason: skip.pixels } : pixelFinding(pixelResult));
-      }
+      // 칠이 이미지인 레이어는 칠 항목에서 이미 알렸다.
+      if (pictureFinding && !skip?.pixels && !isPicture(node)) findings.push(pictureFinding);
+      if (node.type === 'TEXT' && element.text && !skip?.text) findings.push(textFinding(node, element));
       const boxOnImage = designRect(node, root);
-      const boxes = boxOnImage && { design: boxOnImage, rendered: element.box };
-      result.layers.push({ ...layer, findings, origin, boxes });
+      result.layers.push({ ...layer, findings, origin, boxes: boxOnImage && { design: boxOnImage, rendered: element.box } });
     } else if (elements.length > 1 || mapped) {
       const reason =
         elements.length > 1
           ? `요소 ${elements.length}개가 연결됨. 매핑 파일에서 ">> nth=0"처럼 순번을 정해야 함`
           : `셀렉터와 맞는 요소가 없음: ${mapped}`;
       result.layers.push({ ...layer, findings: [{ path: 'selector', status: 'fail', reason }] });
-    } else if (!isCovered) {
-      if (isVisibleContent(node, design)) result.unmapped.push({ id: node.id, name: node.name });
-      else result.unmappedOther++;
+    } else if (covered !== 'all') {
+      const isDrawing = !hasText(node) && (isGraphic(node) || holdsUnmatchedGraphic(node, matches));
+      if (isDrawing) coversChildren = 'all';
+      if (isDrawing ? covered !== 'graphics' : isVisibleContent(node, design)) result.unmapped.push({ id: node.id, name: node.name });
+      else if (!isDrawing) result.unmappedOther++;
     }
 
     let previousChild: Placed | undefined;
@@ -292,6 +319,88 @@ function compareTree(
   return result;
 }
 
+/** 요소마다 연결된 CSS 상자 레이어를 바깥쪽부터 모은다. */
+function groupBoxes(root: FigmaNode, matches: Map<string, Match>): Map<number, FigmaNode[]> {
+  const groups = new Map<number, FigmaNode[]>();
+  for (const node of drawnNodes(root)) {
+    const { elements = [] } = matches.get(node.id) ?? {};
+    const [element] = elements;
+    if (!element || elements.length !== 1 || !toStyleSpec(node, root).radius) continue;
+    groups.set(element.key, [...(groups.get(element.key) ?? []), node]);
+  }
+  return groups;
+}
+
+const PAINTS = ['radius', 'fill', 'border', 'shadow'] as const;
+
+/**
+ * 시안에서 겹친 상자들이 화면에서 요소 하나면, 칠이 있는 가장 안쪽 레이어에서 합쳐 비교한다.
+ * 다른 레이어에서 비교할 칠이면 true를 돌려준다.
+ */
+function mergePaints(node: FigmaNode, design: StyleSpec, boxes: FigmaNode[], root: FigmaNode): boolean {
+  const painted = boxes
+    .map((box) => ({ box, spec: toStyleSpec(box, root) }))
+    .filter(({ box, spec }) => isVisibleContent(box, spec));
+  const owner = painted.at(-1);
+  if (!owner || boxes.length < 2 || !design.radius) return false;
+  if (owner.box !== node) {
+    dropPaints(design);
+    return true;
+  }
+  design.fill ??= painted.findLast(({ spec }) => spec.fill)?.spec.fill;
+  design.border ??= painted.findLast(({ spec }) => spec.border)?.spec.border;
+  design.shadow ??= painted.findLast(({ spec }) => spec.shadow)?.spec.shadow;
+  return false;
+}
+
+function dropPaints(spec: StyleSpec) {
+  for (const key of PAINTS) spec[key] = undefined;
+  const isPaint = (path: string) => /^(radius|fill|border|shadow|outline)\b/.test(path);
+  const keep = (reasons: Record<string, string> = {}) => Object.fromEntries(Object.entries(reasons).filter(([path]) => !isPaint(path)));
+  spec.unsupported = keep(spec.unsupported);
+  spec.excluded = keep(spec.excluded);
+}
+
+function excludePictures(node: FigmaNode, design: StyleSpec) {
+  if (!isPicture(node)) return;
+  const { unsupported = {} } = design;
+  design.excluded = {};
+  for (const path of ['radius', 'fill', 'fill.background', 'border', 'typography.color']) {
+    const reason = unsupported[path];
+    if (reason === undefined) continue;
+    design.excluded[path] = `이미지나 그라데이션은 비교하지 않음(${reason})`;
+    delete unsupported[path];
+  }
+}
+
+/** 한 줄 글자는 행간이 달라도 같은 자리에 보일 수 있으므로, 행간이 다르면 줄의 가운데가 놓인 위치로 비교한다. */
+function centerLine(node: FigmaNode, design: StyleSpec, rendered: StyleSpec, { lines }: Measured): boolean {
+  const wanted = design.typography?.lineHeight;
+  const actual = rendered.typography?.lineHeight;
+  if (wanted !== undefined && actual !== undefined && Math.abs(wanted - actual) <= DEFAULT_TOLERANCE.style) return false;
+  const { height } = design.box ?? {};
+  const { y, height: renderedHeight } = rendered.box ?? {};
+  if (height === undefined || y === undefined || renderedHeight === undefined) return false;
+  if (!hasLineHeight(node) || !isSingleLine(node) || lines !== 1) return false;
+  rendered.box = { ...rendered.box, y: y + (renderedHeight - height) / 2, height };
+  const describe = (value: number | undefined) => (value === undefined ? '자동' : `${Math.round(value * 100) / 100}px`);
+  const reason = `한 줄이라 글자가 놓인 위치로 비교함(시안 ${describe(wanted)}, 화면 ${describe(actual)}). 주변 간격이나 높이가 틀리면 행간부터 확인`;
+  design.excluded = { ...design.excluded, 'typography.lineHeight': reason };
+  return true;
+}
+
+/** 내용이 매번 바뀌는 글자일 수도 있어서 실패로 치지 않는다. */
+function textFinding({ characters = '' }: FigmaNode, { content }: Measured): Finding {
+  const normalize = (value: string) => value.replace(/\s+/g, '').toLowerCase();
+  if (normalize(characters) === normalize(content)) return { path: 'text', status: 'pass' };
+  const shorten = (value: string) => JSON.stringify(value.replace(/\s+/g, ' ').trim().slice(0, 40));
+  return {
+    path: 'text',
+    status: 'unchecked',
+    reason: `글자가 시안과 다름. 다른 요소에 연결하지 않았는지 확인해야 함(시안 ${shorten(characters)}, 화면 ${shorten(content)})`,
+  };
+}
+
 /** 글꼴을 바꾸면 글자 폭도 달라지므로, 그 폭에 맞춰 늘어나는 상자의 폭은 비교하지 않는다. */
 function applySubstitutes(node: FigmaNode, design: StyleSpec, substitutes: Record<string, string>) {
   const substituteOf = ({ style }: FigmaNode) => substitutes[style?.fontFamily ?? ''];
@@ -301,16 +410,16 @@ function applySubstitutes(node: FigmaNode, design: StyleSpec, substitutes: Recor
   const replaced = design.hugsText && drawnNodes(node).find((text) => isHugText(text) && substituteOf(text));
   if (!replaced) return;
   const reason = `글꼴을 ${replaced.style?.fontFamily}에서 ${substituteOf(replaced)}(으)로 바꿔 글자 폭이 달라짐`;
-  design.unsupported = { ...design.unsupported, 'box.width': reason };
+  design.excluded = { ...design.excluded, 'box.width': reason };
 }
 
 function isVisibleContent(node: FigmaNode, { fill, border, shadow, unsupported = {} }: StyleSpec): boolean {
-  if (node.type === 'TEXT') return true;
+  if (node.type === 'TEXT' || isPicture(node)) return true;
   if ('radius' in unsupported) return false;
   return Boolean(fill || border || shadow) || 'fill.background' in unsupported || 'border' in unsupported;
 }
 
-function toRenderedSpec(node: FigmaNode, design: StyleSpec, element: Measured, fonts: UsedFont[]): StyleSpec {
+function toRenderedSpec(node: FigmaNode, design: StyleSpec, element: Measured, fonts: UsedFont[], isShared: boolean): StyleSpec {
   const { box, text, shadow, background, hasBackgroundImage, opacity } = element;
   const unsupported: Record<string, string> = {};
   const spec: StyleSpec = { box, opacity, unsupported };
@@ -328,7 +437,7 @@ function toRenderedSpec(node: FigmaNode, design: StyleSpec, element: Measured, f
     const fontFamily = renderedFont(design.typography?.fontFamily, element.fontFamily, fonts);
     spec.typography = { fontFamily, fontSize, fontWeight, lineHeight, letterSpacing, color };
     // 버튼처럼 상자와 글자가 한 요소면 배경과 테두리는 상자 레이어에서 비교한다.
-    if (element.isShared) return spec;
+    if (isShared) return spec;
   } else if (design.radius) {
     const [topLeft, topRight, bottomRight, bottomLeft] = element.radius.map(([horizontal]) => horizontal);
     spec.radius = matchPill(design, { topLeft, topRight, bottomRight, bottomLeft }, box);

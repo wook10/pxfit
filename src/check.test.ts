@@ -6,7 +6,7 @@ import { after, before, describe, it } from 'node:test';
 
 import { chromium } from 'playwright';
 
-import { check, checkFiles, type CheckResult, type Mapping } from './check.ts';
+import { check, checkFiles, type CheckResult, type Mapping, verdictOf } from './check.ts';
 import type { FigmaNode } from './figma.ts';
 import { measure, usedFonts } from './measure.ts';
 import { renderReport } from './report.ts';
@@ -39,6 +39,7 @@ const text = (id: string, x: number, y: number): FigmaNode => ({
   id,
   name: `Text ${id}`,
   type: 'TEXT',
+  characters: 'Save',
   // 피그마처럼 글자 상자 크기를 정수로 올린다.
   ...rect(x, y, Math.ceil(textWidth), 20),
   layoutSizingHorizontal: 'HUG',
@@ -136,7 +137,7 @@ describe('check', { concurrency: 4 }, () => {
     for (const child of auto.children!) child.style = { ...child.style, lineHeightPx: undefined, lineHeightAuto: true };
     const result = await run(page([auto]), lines());
     assert.deepEqual(paths(result, 'fail'), []);
-    assert.ok(paths(result, 'unchecked').includes('1:50 typography.lineHeight'));
+    assert.ok(paths(result, 'note').includes('1:50 typography.lineHeight'));
     assert.deepEqual(paths(await run(page([auto]), lines('padding-bottom:2px')), 'fail').at(0), '1:5 box.height');
   });
 
@@ -195,7 +196,7 @@ describe('check', { concurrency: 4 }, () => {
     assert.deepEqual(paths(await run(design, animated), 'fail'), []);
   });
 
-  it('반복되는 요소는 매핑 파일의 순번으로 연결하고, 적어 둔 경로는 이유와 함께 미검사로 남긴다', async () => {
+  it('반복되는 요소는 매핑 파일의 순번으로 연결하고, 적어 둔 경로는 이유와 함께 참고로 남긴다', async () => {
     const design = page([box('1:2', 0), box('1:3', 40)]);
     const html = ['height:40px', 'height:44px']
       .map((height) => `<div class="item" data-figma-id="1:2" style="width:100px;${height}"></div>`)
@@ -206,17 +207,17 @@ describe('check', { concurrency: 4 }, () => {
       '1:2': '.item >> nth=0',
       '1:3': { selector: '.item >> nth=1', skip: { 'box.height': '실제 내용이 더 김' } },
     });
-    assert.deepEqual([paths(result, 'fail'), paths(result, 'unchecked')], [[], ['1:3 box.height']]);
+    assert.deepEqual([paths(result, 'fail'), paths(result, 'note')], [[], ['1:3 box.height']]);
     assert.deepEqual(paths(await run(design, html, { '1:3': '.none' }), 'fail'), ['1:2 selector', '1:3 selector']);
   });
 
-  it('연결되지 않은 글자와 칠이 있는 레이어를 알려준다', async () => {
+  it('연결되지 않은 글자와 칠, 도형이 있는 레이어를 알려준다', async () => {
     const vector: FigmaNode = { ...box('1:5', 0), type: 'VECTOR', fills: [solid(0, 0, 0)] };
     const design = page([text('1:2', 0, 0), box('1:3', 0, { fills: [solid(0, 0, 0)] }), box('1:4', 0), vector]);
     const result = await run(design, '');
-    assert.deepEqual(result.unmapped.map(({ id }) => id), ['1:2', '1:3']);
-    assert.equal(result.unmappedOther, 2);
-    assert.match(renderReport(result), /연결 안 됨 \(검사하지 않음\)\n {2}Text 1:2 \(1:2\)/);
+    assert.deepEqual(result.unmapped.map(({ id }) => id), ['1:2', '1:3', '1:5']);
+    assert.equal(result.unmappedOther, 1);
+    assert.match(renderReport(result), /연결 안 됨 \(직접 확인해야 함\)\n {2}Text 1:2 \(1:2\)/);
   });
 
   it('대체 글꼴로 그려지면 폰트부터 알려준다', async () => {
@@ -227,7 +228,7 @@ describe('check', { concurrency: 4 }, () => {
     assert.match(renderReport(result), new RegExp(`^폰트부터 확인하세요.*\\n.*시안 Missing Font, 화면 ${fontFamily}`));
   });
 
-  it('일부러 바꾼 글꼴은 그 글꼴로 그려졌는지 확인하고, 달라지는 글자 폭은 미검사로 남긴다', async () => {
+  it('일부러 바꾼 글꼴은 그 글꼴로 그려졌는지 확인하고, 달라지는 글자 폭은 참고로 남긴다', async () => {
     const label = text('1:3', 0, 0);
     label.style!.fontFamily = 'Design Font';
     label.absoluteBoundingBox!.width += 10;
@@ -243,7 +244,7 @@ describe('check', { concurrency: 4 }, () => {
     assert.deepEqual(paths(await run(page([wrapper]), html), 'fail'), without);
 
     const replaced = await run(page([wrapper]), html, {}, { 'Design Font': fontFamily });
-    assert.deepEqual([paths(replaced, 'fail'), paths(replaced, 'unchecked')], [[], ['1:2 box.width', '1:3 box.width']]);
+    assert.deepEqual([paths(replaced, 'fail'), paths(replaced, 'note')], [[], ['1:2 box.width', '1:3 box.width']]);
 
     const wrong = await run(page([wrapper]), html, {}, { 'Design Font': 'Other Font' });
     assert.deepEqual(paths(wrong, 'fail'), ['1:3 typography.fontFamily']);
@@ -306,33 +307,67 @@ describe('check', { concurrency: 4 }, () => {
     assert.deepEqual(paths(await run(design, wrong, {}, {}, { image }), 'fail'), ['1:2 pixels', '1:3 pixels']);
   });
 
-  it('그라데이션은 위에 놓인 글자를 빼고 비교하고, 비교하지 못하면 미검사로 남긴다', async () => {
+  it('이미지와 그라데이션은 비교하지 않고 참고로 남기되, 상자와 그 위의 글자는 비교한다', async () => {
     const gradient = { type: 'GRADIENT_LINEAR', blendMode: 'NORMAL' };
-    const design = page([box('1:2', 0, { fills: [gradient] }), text('1:3', 10, 10)]);
-    const html = (color: string, textColor = '#000') => `<div data-figma-id="1:2" style="width:100px;height:40px;padding:10px;
-      background:linear-gradient(${color},#04c)"><p data-figma-id="1:3" style="color:${textColor}">Save</p></div>`;
-    const image = await draw(html('#2a7'));
+    const photo: FigmaNode = box('1:4', 60, { fills: [{ type: 'IMAGE', blendMode: 'NORMAL' }] });
+    const logo = box('1:5', 120, { children: [{ ...photo, id: '1:6', ...rect(0, 120, 100, 40) }] });
+    const design = page([box('1:2', 0, { fills: [gradient] }), text('1:3', 10, 10), photo, logo]);
+    const html = (height: number, color: string) => `<style>*{position:absolute}main{position:relative}</style>
+      <div data-figma-id="1:2" style="width:100px;height:40px;background:linear-gradient(red,#04c)"></div>
+      <p data-figma-id="1:3" style="top:10px;left:10px;color:${color}">Save</p>
+      <img data-figma-id="1:4" style="top:60px;width:100px;height:${height}px"><img data-figma-id="1:5" style="top:120px;width:100px;height:40px">`;
+    const same = await run(design, html(40, '#000'), {}, {}, { image: await draw('') });
+    assert.deepEqual([paths(same, 'fail'), paths(same, 'unchecked'), same.unmapped], [[], [], []]);
+    assert.deepEqual(paths(same, 'note'), ['1:2 fill.background', '1:4 fill.background', '1:5 pixels']);
+    assert.equal(verdictOf(same), 'pass');
+    assert.deepEqual(paths(await run(design, html(44, '#fff')), 'fail'), ['1:3 typography.color', '1:4 box.height']);
+  });
 
-    const same = await run(design, html('#2a7', '#fff'), {}, {}, { image });
-    assert.deepEqual([paths(same, 'fail'), paths(same, 'unchecked')], [['1:3 typography.color'], []]);
-    assert.deepEqual(paths(await run(design, html('#3a7'), {}, {}, { image }), 'fail'), ['1:2 pixels']);
+  it('한 줄 글자는 행간이 달라도 놓인 위치로 비교하고, 여러 줄이면 행간을 비교한다', async () => {
+    const html = (top: number, body = 'Save') =>
+      `<p data-figma-id="1:2" style="position:absolute;top:${top}px;line-height:30px">${body}</p>`;
+    const design = page([text('1:2', 0, 20)]);
+    const same = await run(design, html(15));
+    assert.deepEqual([paths(same, 'fail'), paths(same, 'note')], [[], ['1:2 typography.lineHeight']]);
+    assert.deepEqual(paths(await run(design, html(20)), 'fail'), ['1:2 box.y']);
 
-    const skip = { '1:2': { skip: { pixels: '배경이 매번 바뀜' } } };
-    assert.deepEqual(paths(await run(design, html('#3a7'), skip, {}, { image }), 'fail'), []);
-    const shrunk = Buffer.from(image);
-    shrunk.writeUInt32BE(200, 16);
-    for (const unusable of [undefined, shrunk]) {
-      const result = await run(design, html('#2a7'), {}, {}, { image: unusable });
-      assert.ok(paths(result, 'unchecked').includes('1:2 pixels'));
-    }
+    const twoLines = { ...text('1:2', 0, 20), ...rect(0, 20, Math.ceil(textWidth), 41), characters: 'Save\nSave' };
+    const wrapped = await run(page([twoLines]), html(10, 'Save<br>Save'));
+    assert.deepEqual(paths(wrapped, 'fail'), ['1:2 box.y', '1:2 box.height', '1:2 typography.lineHeight']);
+  });
+
+  it('시안에서 겹친 상자를 요소 하나에 연결하면 칠을 합쳐서 한 번만 비교한다', async () => {
+    const inner = box('1:3', 0, { fills: [solid(0, 0, 0)], cornerRadius: 6 });
+    const design = page([box('1:2', 0, { strokes: [solid(255, 0, 0)], strokeWeight: 1, children: [inner, text('1:4', 10, 10)] })]);
+    const html = (background: string) => `<button style="width:100px;height:40px;border:1px solid red;border-radius:6px;font:inherit;
+      background:${background};color:#000;padding:0 0 0 9px;text-align:left">Save</button>`;
+    const mapping = { '1:2': 'button', '1:3': 'main > button', '1:4': 'button >> nth=0' };
+    assert.deepEqual(paths(await run(design, html('#000'), mapping), 'fail'), []);
+    assert.deepEqual(paths(await run(design, html('#111'), mapping), 'fail'), ['1:3 fill.background']);
+    assert.deepEqual(paths(await run(design, html('none'), mapping), 'fail'), ['1:3 fill.background']);
+  });
+
+  it('비교하지 못한 것이 남으면 통과가 아니라 확인 필요이고, 이유를 적으면 통과한다', async () => {
+    const design = page([text('1:2', 0, 0), box('1:3', 100, { children: [text('1:4', 0, 100)] })]);
+    const html = '<p data-figma-id="1:2" style="width:fit-content">Sa ve</p><p data-figma-id="1:3"></p>';
+    const wrongText = page([{ ...text('1:2', 0, 0), characters: '저장' }]);
+    const suspicious = await run(wrongText, '<p data-figma-id="1:2">Save</p>');
+    assert.deepEqual([paths(suspicious, 'fail'), paths(suspicious, 'unchecked')], [[], ['1:2 text']]);
+    assert.equal(verdictOf(suspicious), 'review');
+    assert.match(renderReport(suspicious), /글자가 시안과 다름.*시안 "저장", 화면 "Save"[^]*확인 필요: /);
+    const known = await run(wrongText, '<p data-figma-id="1:2">Save</p>', { '1:2': { skip: { text: '매번 바뀜' } } });
+    assert.equal(verdictOf(known), 'pass');
+
+    const missing = await run(design, html, { '1:3': { skip: '아직 만들지 않음' } });
+    assert.deepEqual([missing.unmapped, paths(missing, 'note')], [[], ['1:3 layer']]);
   });
 
   it('시안 JSON 옆에 저장된 그림을 읽는다', async (t) => {
     const dir = await mkdtemp(join(tmpdir(), 'pxlint-'));
     t.after(() => rm(dir, { recursive: true }));
     const snapshot = join(dir, 'design.json');
-    const image = { type: 'IMAGE', blendMode: 'NORMAL' };
-    await writeFile(snapshot, JSON.stringify({ document: page([box('1:2', 0, { fills: [image] })]) }));
+    const icon = box('1:2', 0, { type: 'VECTOR', fills: [solid(0, 0, 0)] });
+    await writeFile(snapshot, JSON.stringify({ document: page([icon]) }));
     const html = (color: string) => `<div data-figma-id="1:2" style="width:100px;height:40px;background:${color}"></div>`;
     await writeFile(join(dir, 'design.png'), await draw(html('#2a7')));
     assert.deepEqual(paths(await checkFiles({ url: urlOf(html('#2a7')), snapshot }), 'fail'), []);

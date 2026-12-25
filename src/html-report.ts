@@ -1,8 +1,8 @@
-import type { CheckResult, LayerResult } from './check.ts';
-import type { Finding } from './compare.ts';
+import { verdictOf, type CheckResult, type LayerResult, type Verdict } from './check.ts';
+import type { Finding, Status } from './compare.ts';
 import type { Rect } from './measure.ts';
 import { pngSize } from './pixels.ts';
-import { format } from './report.ts';
+import { format, VERDICTS } from './report.ts';
 import { formatColor, isRGBA, type Leaf } from './spec.ts';
 
 export interface Screen {
@@ -15,41 +15,49 @@ export interface Screen {
 
 /** 그림까지 담은, 파일 하나로 열리는 HTML */
 export function renderHtml(screens: Screen[]): string {
-  const failed = screens.filter(isFailed).length;
+  const verdicts = screens.map(verdictOfScreen);
+  const worst = (['fail', 'review'] as const).find((verdict) => verdicts.includes(verdict)) ?? 'pass';
   return `<!doctype html>
 <html lang="ko">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<title>${failed > 0 ? '실패' : '통과'} · pxlint</title>
+<title>${VERDICTS[worst]} · pxlint</title>
 <style>${CSS}</style>
 <header>
   <h1>pxlint 검사 결과</h1>
-  <p>화면 ${screens.length}개 중 통과 ${screens.length - failed}, 실패 ${failed}</p>
-  ${screens.length > 1 ? `<ul>${screens.map((screen, i) => `<li>${badge(isFailed(screen))} <a href="#s${i}">${escape(screen.url)}</a> <small>${escape(screen.details)}</small></li>`).join('')}</ul>` : ''}
+  <p>화면 ${screens.length}개 중 ${countVerdicts(screens)}</p>
+  ${screens.length > 1 ? `<ul>${screens.map((screen, i) => `<li>${badge(screen)} <a href="#s${i}">${escape(screen.url)}</a> <small>${escape(screen.details)}</small></li>`).join('')}</ul>` : ''}
 </header>
 ${screens.map(renderScreen).join('\n')}
 </html>
 `;
 }
 
-export function isFailed({ outcome }: Screen): boolean {
-  return typeof outcome === 'string' || outcome.counts.fail > 0;
+export function verdictOfScreen({ outcome }: Screen): Verdict {
+  return typeof outcome === 'string' ? 'fail' : verdictOf(outcome);
+}
+
+export function countVerdicts(screens: Screen[]): string {
+  return (['pass', 'review', 'fail'] as const)
+    .map((verdict) => `${VERDICTS[verdict]} ${screens.filter((screen) => verdictOfScreen(screen) === verdict).length}`)
+    .join(', ');
 }
 
 function renderScreen(screen: Screen, index: number): string {
   const { url, details, outcome } = screen;
-  const heading = `<h2>${badge(isFailed(screen))} ${escape(url)}</h2><p><small>${escape(details)}</small></p>`;
+  const heading = `<h2>${badge(screen)} ${escape(url)}</h2><p><small>${escape(details)}</small></p>`;
   if (typeof outcome === 'string') {
     return `<section id="s${index}">${heading}<p>검사하지 못함. ${escape(outcome)}</p></section>`;
   }
 
   const { counts, layers, unmapped, unmappedOther, images } = outcome;
   const failures = layers.filter(({ findings }) => findings.some(({ status }) => status === 'fail'));
-  const unchecked = layers.flatMap(({ id, name, findings }) =>
-    findings
-      .filter(({ status }) => status === 'unchecked')
-      .map(({ path, reason }) => `<li>${escape(`${name} (${id}) ${path}: ${reason}`)}</li>`),
-  );
+  const reasons = (wanted: Status) =>
+    layers.flatMap(({ id, name, findings }) =>
+      findings
+        .filter(({ status }) => status === wanted)
+        .map(({ path, reason }) => `<li>${escape(`${name} (${id}) ${path}: ${reason}`)}</li>`),
+    );
   const picture = (of: 'design' | 'rendered', title: string) => {
     const image = images[of];
     // 시안이 화면의 일부일 수 있으므로 시안 전체와 연결된 자리만 보여준다.
@@ -67,12 +75,13 @@ function renderScreen(screen: Screen, index: number): string {
   const variables = [variable('rendered', images.rendered), ...(images.design ? [variable('design', images.design)] : [])];
 
   return `<section id="s${index}" style="${variables.join(';')}">${heading}
-  <p>통과 ${counts.pass} · 실패 ${counts.fail} · 미검사 ${counts.unchecked} · 연결 안 된 레이어 ${unmapped.length} (그 밖의 도형과 빈 묶음 ${unmappedOther})</p>
+  <p>통과 ${counts.pass} · 실패 ${counts.fail} · 미검사 ${counts.unchecked} · 참고 ${counts.note} · 연결 안 된 레이어 ${unmapped.length} (빈 묶음 ${unmappedOther})</p>
   <div class="pictures">${picture('design', '시안')}${picture('rendered', '화면')}</div>
   ${images.design ? '' : '<p><small>저장된 시안 그림이 없어 화면만 보여줍니다.</small></p>'}
   ${failures.map((layer, i) => renderFailure(layer, `s${index}-${i}`, i + 1, images)).join('\n')}
-  ${foldable('미검사', unchecked)}
-  ${foldable('연결 안 됨 (검사하지 않음)', unmapped.map(({ id, name }) => `<li>${escape(`${name} (${id})`)}</li>`))}
+  ${foldable('미검사 (직접 확인해야 함)', reasons('unchecked'))}
+  ${foldable('연결 안 됨 (직접 확인해야 함)', unmapped.map(({ id, name }) => `<li>${escape(`${name} (${id})`)}</li>`))}
+  ${foldable('참고 (이유가 있어 비교하지 않음)', reasons('note'))}
 </section>`;
 }
 
@@ -125,8 +134,9 @@ function foldable(title: string, items: string[]): string {
   return items.length > 0 ? `<details><summary>${title} ${items.length}</summary><ul>${items.join('')}</ul></details>` : '';
 }
 
-function badge(isFailure: boolean): string {
-  return isFailure ? '<span class="badge fail">실패</span>' : '<span class="badge pass">통과</span>';
+function badge(screen: Screen): string {
+  const verdict = verdictOfScreen(screen);
+  return `<span class="badge ${verdict}">${VERDICTS[verdict]}</span>`;
 }
 
 function escape(text: string): string {
@@ -134,7 +144,7 @@ function escape(text: string): string {
 }
 
 const CSS = `
-:root { color-scheme: light dark; --line: light-dark(#ddd, #444); --red: light-dark(#c5221f, #ff8a80); --green: light-dark(#137333, #81c995) }
+:root { color-scheme: light dark; --line: light-dark(#ddd, #444); --red: light-dark(#c5221f, #ff8a80); --green: light-dark(#137333, #81c995); --amber: light-dark(#8a5a00, #fdd663) }
 * { box-sizing: border-box }
 body { font: 15px/1.6 system-ui, sans-serif; max-width: 1200px; margin: 0 auto; padding: 24px 16px; overflow-wrap: anywhere }
 h1 { font-size: 22px; margin: 0 } h2 { font-size: 18px; margin: 0 } h3 { font-size: 15px; margin: 0 0 8px }
@@ -142,7 +152,7 @@ p { margin: 4px 0 } small { opacity: .75; font-weight: 400 } header ul { padding
 section { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 24px }
 article { border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin: 12px 0; scroll-margin-top: 16px }
 article:target { outline: 2px solid var(--red) }
-.badge { font-size: 13px; font-weight: 700; border: 1px solid; border-radius: 4px; padding: 1px 6px } .fail { color: var(--red) } .pass { color: var(--green) }
+.badge { font-size: 13px; font-weight: 700; border: 1px solid; border-radius: 4px; padding: 1px 6px } .fail { color: var(--red) } .pass { color: var(--green) } .review { color: var(--amber) }
 .scroll { overflow-x: auto } table { border-collapse: collapse; width: 100%; overflow-wrap: normal } th, td { text-align: left; padding: 4px 12px 4px 0; border-top: 1px solid var(--line) } thead th { border: 0; font-size: 13px }
 td i { display: inline-block; width: 14px; height: 14px; border: 1px solid var(--line); vertical-align: -2px; margin-right: 6px }
 .pictures, .crops { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin: 12px 0 } figure { margin: 0 } .pictures figure { flex: 1 1 280px; min-width: 0 } .pictures figcaption { margin-bottom: 18px }

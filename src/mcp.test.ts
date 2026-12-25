@@ -93,7 +93,7 @@ describe('mcp', () => {
     assert.equal(empty.isError, true);
   });
 
-  it('고칠 CSS를 셀렉터와 함께 순서대로 알려주고, 고치면 통과한다', async () => {
+  it('고칠 CSS를 셀렉터와 함께 순서대로 알려주고, 고치면 실패가 없어진다', async () => {
     const broken = await checkPage('width:104px;background:#010000;border-top-left-radius:6px');
     const selector = '[data-figma-id~="1:2"]';
     const layer = 'Box 1:2 (1:2)';
@@ -104,10 +104,10 @@ describe('mcp', () => {
       { layer, selector, css: 'width', expected: '100px', actual: '104px' },
     ]);
     const fixed = await checkPage('');
-    assert.deepEqual([fixed.status, fixed.fixes], ['pass', []]);
+    assert.deepEqual([fixed.status, fixed.fixes], ['review', []]);
   });
 
-  it('연결하지 않은 레이어를 통과해도 알려준다', async () => {
+  it('연결하지 않은 레이어를 실패가 없어도 알려준다', async () => {
     assert.deepEqual((await checkPage('')).unmapped, ['Box 1:3 (1:3)']);
     assert.deepEqual((await checkPage('', '9:9')).unmapped, ['Box 1:2 (1:2)', 'Box 1:3 (1:3)']);
   });
@@ -118,6 +118,6 @@ describe('mcp', () => {
     assert.match(missing.content[0]!.text, /none\.json/);
     const invalid = await call('check', { url: 'localhost', snapshot: 3 });
     assert.equal(invalid.isError, true);
-    assert.equal((await checkPage('')).status, 'pass');
+    assert.equal((await checkPage('')).status, 'review');
   });
 });
