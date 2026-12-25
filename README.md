@@ -7,7 +7,7 @@
 Node.js 22.18 이상이 필요합니다. 화면을 만드는 프로젝트에 설치합니다.
 
 ```sh
-npm install --save-dev pxlint
+npm install --save-dev @wook10-dev/pxlint
 npx playwright install chromium
 ```
 
@@ -177,10 +177,10 @@ jobs:
 MCP 서버를 연결하면 AI가 시안 수치를 읽고, 화면을 검사해 고칠 값의 목록을 받고, 고친 뒤 다시 검사할 수 있습니다. Claude Code라면 화면을 만드는 프로젝트 폴더에서 한 번 실행합니다.
 
 ```sh
-claude mcp add pxlint -- node node_modules/pxlint/dist/cli.js mcp
+claude mcp add pxlint -- node node_modules/@wook10-dev/pxlint/dist/cli.js mcp
 ```
 
-다른 도구에서는 `node node_modules/pxlint/dist/cli.js mcp`를 stdio 방식의 MCP 서버로 등록합니다.
+다른 도구에서는 `node node_modules/@wook10-dev/pxlint/dist/cli.js mcp`를 stdio 방식의 MCP 서버로 등록합니다.
 
 시안은 먼저 `pxlint pull`로 저장해 둡니다. 그다음 개발 서버를 켜고 이렇게 요청합니다.
 
