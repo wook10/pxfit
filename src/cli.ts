@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 import { existsSync } from 'node:fs';
-import { parseArgs } from 'node:util';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { parseArgs, stripVTControlCharacters } from 'node:util';
 
 import { checkFiles } from './check.ts';
-import { CONFIG_PATH, loadConfig } from './config.ts';
+import { CONFIG_PATH, loadConfig, type CheckInput } from './config.ts';
+import { isFailed, renderHtml, type Screen } from './html-report.ts';
 import { serveMcp } from './mcp.ts';
 import { renderReport } from './report.ts';
 import { pull, writeSpecs } from './snapshot.ts';
@@ -19,6 +22,7 @@ const USAGE = `사용법:
     --hover <레이어 ID>               마우스를 올린 모습으로 비교
     --focus <레이어 ID>               키보드로 선택한 모습으로 비교
   pxlint check                       ${CONFIG_PATH}에 적은 화면을 모두 비교
+    --report <파일.html>              결과를 HTML로도 저장 (두 방식 모두 가능)
   pxlint mcp                         AI가 쓰는 MCP 서버 실행 (stdio)`;
 
 const { positionals, values } = parseArgs({
@@ -29,6 +33,7 @@ const { positionals, values } = parseArgs({
     font: { type: 'string', multiple: true },
     hover: { type: 'string' },
     focus: { type: 'string' },
+    report: { type: 'string' },
   },
 });
 const [command, target, snapshotPath] = positionals;
@@ -42,7 +47,7 @@ if (command === 'pull' && target) {
   if (paths.length > 0) console.log(paths.join('\n'));
   else fail(`${DIR}/에 저장된 시안이 없습니다. 먼저 pull을 실행하세요`);
 } else if (command === 'check' && target && snapshotPath) {
-  const result = await checkFiles({
+  const screen = {
     url: target,
     snapshot: snapshotPath,
     map: values.map,
@@ -50,10 +55,12 @@ if (command === 'pull' && target) {
     fonts: parseFonts(values.font),
     hover: values.hover,
     focus: values.focus,
-  });
+  };
+  const result = await checkFiles(screen);
   console.log(renderReport(result));
+  await saveReport([{ url: target, details: detailsOf(screen), outcome: result }]);
   if (result.counts.fail > 0) process.exitCode = 1;
-} else if (command === 'check' && !target && Object.keys(values).length === 0) {
+} else if (command === 'check' && !target && Object.keys(values).every((name) => name === 'report')) {
   if (existsSync(CONFIG_PATH)) await checkAll();
   else fail(`${CONFIG_PATH}이 없습니다. 검사할 화면을 적거나 주소와 시안을 직접 넣어 주세요\n\n${USAGE}`);
 } else if (command === 'mcp') {
@@ -63,30 +70,39 @@ if (command === 'pull' && target) {
 }
 
 async function checkAll() {
-  const screens = await loadConfig(CONFIG_PATH);
-  let failed = 0;
-  for (const screen of screens) {
-    const { url, snapshot, viewport, hover, focus } = screen;
-    const details = [
-      snapshot,
-      viewport && `${viewport.width}x${viewport.height}`,
-      hover && `hover ${hover}`,
-      focus && `focus ${focus}`,
-    ];
-    console.log(`■ ${url} (${details.filter(Boolean).join(', ')})`);
+  const screens: Screen[] = [];
+  for (const input of await loadConfig(CONFIG_PATH)) {
+    const { url } = input;
+    const details = detailsOf(input);
+    console.log(`■ ${url} (${details})`);
     try {
-      const result = await checkFiles(screen);
-      console.log(renderReport(result));
-      if (result.counts.fail > 0) failed++;
+      const outcome = await checkFiles(input);
+      console.log(renderReport(outcome));
+      screens.push({ url, details, outcome });
     } catch (error) {
       // 한 화면을 열지 못해도 나머지 화면의 결과는 보여준다.
-      failed++;
-      console.log(`실패: 검사하지 못함. ${error instanceof Error ? error.message : String(error)}`);
+      const outcome = stripVTControlCharacters(error instanceof Error ? error.message : String(error)).trim();
+      console.log(`실패: 검사하지 못함. ${outcome}`);
+      screens.push({ url, details, outcome });
     }
     console.log('');
   }
+  await saveReport(screens);
+  const failed = screens.filter(isFailed).length;
   console.log(`전체 화면 ${screens.length}개: 통과 ${screens.length - failed}, 실패 ${failed}`);
   if (failed > 0) process.exitCode = 1;
+}
+
+function detailsOf({ snapshot, viewport, hover, focus }: CheckInput): string {
+  const size = viewport && `${viewport.width}x${viewport.height}`;
+  return [snapshot, size, hover && `hover ${hover}`, focus && `focus ${focus}`].filter(Boolean).join(', ');
+}
+
+async function saveReport(screens: Screen[]) {
+  if (!values.report) return;
+  await mkdir(dirname(values.report), { recursive: true });
+  await writeFile(values.report, renderHtml(screens));
+  console.log(`리포트: ${values.report}`);
 }
 
 function parseViewport(value: string | undefined): { width: number; height: number } | undefined {
