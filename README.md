@@ -125,6 +125,61 @@ pxlint check --report pxlint/report.html
 
 리포트에는 시안과 화면 그림이 들어 있으니, 공개 레포에 올라가지 않는 곳에 저장하세요.
 
+### 9. CI에서 자동 실행
+
+PR을 올릴 때마다 화면을 만드는 프로젝트의 GitHub Actions에서 비교할 수 있습니다. 비공개 레포라면 `pxlint/` 폴더를 함께 커밋하고 아래에서 시안을 가져오는 단계와 `if`를 빼면 됩니다.
+
+공개 레포라면 시안만 담은 비공개 레포를 따로 둡니다. 피그마에서 매번 받으면 호출 제한에 걸리기 쉽습니다.
+
+1. 비공개 레포를 만들고, `pxlint/` 폴더의 시안 파일(`.json`, `.png`)을 그 레포의 맨 위에 올립니다. 프로젝트에서는 `pxlint/`를 `.gitignore`에 넣어 둡니다.
+2. `ssh-keygen -t ed25519 -f pxlint-key -N ""`로 키를 만듭니다. `pxlint-key.pub`은 비공개 레포의 Deploy keys에 쓰기 권한 없이 등록합니다.
+3. `pxlint-key`의 내용은 프로젝트 레포의 Actions 시크릿 `PXLINT_DESIGN_KEY`에 넣고, 두 파일을 지웁니다.
+4. 프로젝트에 `pxlint.config.json`과 `.github/workflows/pxlint.yml`을 추가합니다.
+
+```yaml
+name: pxlint
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # 포크에서 올린 PR에는 시크릿이 전달되지 않는다.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: <계정>/<시안 레포>
+          ssh-key: ${{ secrets.PXLINT_DESIGN_KEY }}
+          path: pxlint
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: pxlint 설치
+        run: |
+          git clone --depth 1 https://github.com/wook10/pxlint.git "$RUNNER_TEMP/pxlint"
+          cd "$RUNNER_TEMP/pxlint"
+          npm ci
+          npx playwright install --with-deps chromium
+      - run: npm ci
+      - run: npm run build
+      - name: 화면을 띄우고 비교
+        run: |
+          npm start &
+          curl --silent --fail --output /dev/null --retry 30 --retry-delay 1 --retry-connrefused http://localhost:3000
+          node "$RUNNER_TEMP/pxlint/src/cli.ts" check
+```
+
+빌드와 실행 명령, 주소는 프로젝트에 맞게 바꿉니다. 피그마가 바뀌면 `pull`로 다시 받아 시안 레포에 올립니다.
+
+공개 레포의 실행 기록은 누구나 볼 수 있고, 틀린 레이어의 이름과 값이 거기에 남습니다. 시안 그림이 든 HTML 리포트는 CI에서 업로드하지 마세요.
+
 ## AI와 함께 쓰기
 
 MCP 서버를 연결하면 AI가 시안 수치를 읽고, 화면을 검사해 고칠 값의 목록을 받고, 고친 뒤 다시 검사할 수 있습니다. Claude Code라면 화면을 만드는 프로젝트 폴더에서 한 번 실행합니다.
