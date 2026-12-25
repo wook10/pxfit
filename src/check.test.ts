@@ -61,7 +61,12 @@ const box = (id: string, y: number, changes: Partial<FigmaNode> = {}): FigmaNode
   ...changes,
 });
 
-async function run(design: FigmaNode, body: string, mapping?: Mapping): Promise<CheckResult> {
+async function run(
+  design: FigmaNode,
+  body: string,
+  mapping?: Mapping,
+  fonts?: Record<string, string>,
+): Promise<CheckResult> {
   const html = `<!doctype html><meta charset="utf-8"><style>
     * { box-sizing: border-box; margin: 0 }
     main { width: 400px; height: 300px; background: #fff; font: 16px/20.4px sans-serif; color: #000 }
@@ -71,6 +76,7 @@ async function run(design: FigmaNode, body: string, mapping?: Mapping): Promise<
     document: design,
     viewport: { width: 400, height: 300 },
     mapping,
+    fonts,
   });
 }
 
@@ -190,6 +196,29 @@ describe('check', { concurrency: 4 }, () => {
     const result = await run(page([design]), `<p data-figma-id="1:2" style="font-family:'Missing Font',sans-serif">Save</p>`);
     assert.deepEqual(paths(result, 'fail'), ['1:2 typography.fontFamily']);
     assert.match(renderReport(result), new RegExp(`^폰트부터 확인하세요.*\\n.*시안 Missing Font, 화면 ${fontFamily}`));
+  });
+
+  it('일부러 바꾼 글꼴은 그 글꼴로 그려졌는지 확인하고, 달라지는 글자 폭은 미검사로 남긴다', async () => {
+    const label = text('1:3', 0, 0);
+    label.style!.fontFamily = 'Design Font';
+    label.absoluteBoundingBox!.width += 10;
+    const wrapper = box('1:2', 0, {
+      ...rect(0, 0, Math.ceil(textWidth) + 10, 20),
+      layoutMode: 'HORIZONTAL',
+      layoutSizingHorizontal: 'HUG',
+      layoutSizingVertical: 'HUG',
+      children: [label],
+    });
+    const html = '<div data-figma-id="1:2" style="width:fit-content"><p data-figma-id="1:3">Save</p></div>';
+    const without = ['1:2 box.width', '1:3 box.width', '1:3 typography.fontFamily'];
+    assert.deepEqual(paths(await run(page([wrapper]), html), 'fail'), without);
+
+    const replaced = await run(page([wrapper]), html, {}, { 'Design Font': fontFamily });
+    assert.deepEqual([paths(replaced, 'fail'), paths(replaced, 'unchecked')], [[], ['1:2 box.width', '1:3 box.width']]);
+
+    const wrong = await run(page([wrapper]), html, {}, { 'Design Font': 'Other Font' });
+    assert.deepEqual(paths(wrong, 'fail'), ['1:3 typography.fontFamily']);
+    await assert.rejects(run(page([wrapper]), html, {}, { Typo: 'Other Font' }), /쓰지 않는 글꼴입니다: Typo \(시안의 글꼴: Design Font\)/);
   });
 
   it('위치를 잴 기준이 없거나 매핑이 시안과 맞지 않으면 멈춘다', async () => {
