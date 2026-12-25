@@ -47,7 +47,7 @@ function describe({ path, design, rendered, delta, reason }: Finding, origin: st
   return `${path}: 시안 ${format(design)}, 화면 ${format(rendered)}${difference}${from}`;
 }
 
-function format(value: Leaf | undefined): string {
+export function format(value: Leaf | undefined): string {
   if (isRGBA(value)) return formatColor(value);
   return typeof value === 'number' ? String(Math.round(value * 100) / 100) : String(value);
 }

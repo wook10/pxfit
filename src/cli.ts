@@ -1,20 +1,21 @@
 #!/usr/bin/env node
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 
-import { check, type Mapping } from './check.ts';
+import { checkFiles } from './check.ts';
+import { serveMcp } from './mcp.ts';
 import { renderReport } from './report.ts';
-import { pull, writeSpecs, type Snapshot } from './snapshot.ts';
+import { pull, writeSpecs } from './snapshot.ts';
 
-const DIR = 'pxfit';
+const DIR = 'pxlint';
 const USAGE = `사용법:
-  pxfit pull "<피그마 링크>"          시안을 ${DIR}/에 JSON으로 저장 (FIGMA_TOKEN 환경 변수 필요)
-  pxfit spec                         저장된 시안으로 수치 명세 생성
-  pxfit check <화면 주소> <시안.json>  화면을 재서 시안과 비교, 다르면 실패
+  pxlint pull "<피그마 링크>"          시안을 ${DIR}/에 JSON으로 저장 (FIGMA_TOKEN 환경 변수 필요)
+  pxlint spec                         저장된 시안으로 수치 명세 생성
+  pxlint check <화면 주소> <시안.json>  화면을 재서 시안과 비교, 다르면 실패
     --viewport 1920x1080             브라우저 크기 (기본값: 시안 크기)
     --map <매핑.json>                 레이어 ID와 셀렉터를 짝지은 파일
-    --font "시안 글꼴=화면 글꼴"         일부러 바꿔 쓰는 글꼴 (여러 번 쓸 수 있음)`;
+    --font "시안 글꼴=화면 글꼴"         일부러 바꿔 쓰는 글꼴 (여러 번 쓸 수 있음)
+  pxlint mcp                         AI가 쓰는 MCP 서버 실행 (stdio)`;
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -31,14 +32,17 @@ if (command === 'pull' && target) {
   if (paths.length > 0) console.log(paths.join('\n'));
   else fail(`${DIR}/에 저장된 시안이 없습니다. 먼저 pull을 실행하세요`);
 } else if (command === 'check' && target && snapshotPath) {
-  const { document } = JSON.parse(await readFile(snapshotPath, 'utf8')) as Snapshot;
-  const mapping = values.map ? (JSON.parse(await readFile(values.map, 'utf8')) as Mapping) : {};
-  const viewport = parseViewport(values.viewport) ?? document.absoluteBoundingBox;
-  if (!viewport) throw new Error('시안 크기를 알 수 없습니다. --viewport로 정해 주세요');
-  const size = { width: Math.round(viewport.width), height: Math.round(viewport.height) };
-  const result = await check({ url: target, document, viewport: size, mapping, fonts: parseFonts(values.font) });
+  const result = await checkFiles({
+    url: target,
+    snapshotPath,
+    mapPath: values.map,
+    viewport: parseViewport(values.viewport),
+    fonts: parseFonts(values.font),
+  });
   console.log(renderReport(result));
   if (result.counts.fail > 0) process.exitCode = 1;
+} else if (command === 'mcp') {
+  serveMcp();
 } else {
   fail(USAGE);
 }

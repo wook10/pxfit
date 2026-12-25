@@ -75,8 +75,8 @@ export function measure(page: Page, selector: string): Promise<Measured[]> {
 
 /** 요소의 글자를 그리는 데 실제로 쓰인 글꼴. CSS에 적힌 이름이 아니라 대체 글꼴까지 드러난다. */
 export async function usedFonts(page: Page, cdp: CDPSession, selector: string): Promise<UsedFont[]> {
-  await page.locator(selector).evaluate((element) => Object.assign(globalThis, { __pxfitElement: element }));
-  const { result } = await cdp.send('Runtime.evaluate', { expression: 'globalThis.__pxfitElement' });
+  await page.locator(selector).evaluate((element) => Object.assign(globalThis, { __pxlintElement: element }));
+  const { result } = await cdp.send('Runtime.evaluate', { expression: 'globalThis.__pxlintElement' });
   if (!result.objectId) throw new Error(`요소를 찾을 수 없습니다: ${selector}`);
   const { nodeId } = await cdp.send('DOM.requestNode', { objectId: result.objectId });
   const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId });

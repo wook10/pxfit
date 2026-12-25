@@ -1,8 +1,11 @@
+import { readFile } from 'node:fs/promises';
+
 import { chromium, type Page } from 'playwright';
 
 import { compareSpecs, type Finding, type Status } from './compare.ts';
 import { hasLineHeight, isDrawn, isHugText, textRounding, toStyleSpec, type FigmaNode } from './figma.ts';
 import { measure, settle, usedFonts, type Measured, type Rect, type UsedFont } from './measure.ts';
+import type { Snapshot } from './snapshot.ts';
 import type { StyleSpec } from './spec.ts';
 
 /**
@@ -15,6 +18,7 @@ export type Mapping = Record<string, string | { selector?: string; skip?: Record
 export interface LayerResult {
   id: string;
   name: string;
+  selector: string;
   findings: Finding[];
   /** 위치를 잰 기준 */
   origin?: string;
@@ -45,6 +49,22 @@ interface Placed {
   rendered: Rect;
   /** 화면에서 잰 세로 위치가 틀릴 수 있는 px */
   error: number;
+}
+
+export interface CheckFilesOptions extends Pick<CheckOptions, 'url' | 'fonts'> {
+  snapshotPath: string;
+  mapPath?: string;
+  /** 기본값은 시안 크기 */
+  viewport?: CheckOptions['viewport'];
+}
+
+export async function checkFiles({ snapshotPath, mapPath, ...options }: CheckFilesOptions): Promise<CheckResult> {
+  const { document } = JSON.parse(await readFile(snapshotPath, 'utf8')) as Snapshot;
+  const mapping = mapPath ? (JSON.parse(await readFile(mapPath, 'utf8')) as Mapping) : {};
+  const size = options.viewport ?? document.absoluteBoundingBox;
+  if (!size) throw new Error('시안 크기를 알 수 없습니다. 브라우저 크기(viewport)를 정해 주세요');
+  const viewport = { width: Math.round(size.width), height: Math.round(size.height) };
+  return check({ ...options, document, mapping, viewport });
 }
 
 export async function check({ url, document, viewport, mapping = {}, fonts = {} }: CheckOptions): Promise<CheckResult> {
@@ -80,6 +100,10 @@ function entryOf(mapping: Mapping, id: string): { selector?: string; skip?: Reco
   return typeof entry === 'string' ? { selector: entry } : (entry ?? {});
 }
 
+function selectorOf(mapping: Mapping, id: string): string {
+  return entryOf(mapping, id).selector ?? `[data-figma-id~=${JSON.stringify(id)}]`;
+}
+
 interface Match {
   elements: Measured[];
   fonts: UsedFont[];
@@ -93,7 +117,7 @@ async function measureNodes(page: Page, nodes: FigmaNode[], mapping: Mapping): P
 
   const matches = new Map<string, Match>();
   for (const { id, type } of nodes) {
-    const selector = entryOf(mapping, id).selector ?? `[data-figma-id~=${JSON.stringify(id)}]`;
+    const selector = selectorOf(mapping, id);
     const elements = await measure(page, selector);
     const fonts = type === 'TEXT' && elements.length === 1 ? await usedFonts(page, cdp, selector) : [];
     matches.set(id, { elements, fonts });
@@ -122,7 +146,8 @@ function compareTree(
     ancestor?: Placed,
     previous?: Placed,
   ): Placed | undefined => {
-    const { selector, skip } = entryOf(mapping, node.id);
+    const { selector: mapped, skip } = entryOf(mapping, node.id);
+    const layer = { id: node.id, name: node.name, selector: selectorOf(mapping, node.id) };
     const { elements = [], fonts = [] } = matches.get(node.id) ?? {};
     const design = toStyleSpec(node, root);
     design.opacity = (design.opacity ?? 1) * parentOpacity;
@@ -147,13 +172,13 @@ function compareTree(
       };
       design.unsupported = { ...design.unsupported, ...skip };
       const { findings } = compareSpecs(design, rendered);
-      result.layers.push({ id: node.id, name: node.name, findings, origin });
-    } else if (elements.length > 1 || selector) {
+      result.layers.push({ ...layer, findings, origin });
+    } else if (elements.length > 1 || mapped) {
       const reason =
         elements.length > 1
           ? `요소 ${elements.length}개가 연결됨. 매핑 파일에서 ">> nth=0"처럼 순번을 정해야 함`
-          : `셀렉터와 맞는 요소가 없음: ${selector}`;
-      result.layers.push({ id: node.id, name: node.name, findings: [{ path: 'selector', status: 'fail', reason }] });
+          : `셀렉터와 맞는 요소가 없음: ${mapped}`;
+      result.layers.push({ ...layer, findings: [{ path: 'selector', status: 'fail', reason }] });
     } else if (isVisibleContent(node, design)) {
       result.unmapped.push({ id: node.id, name: node.name });
     } else {
