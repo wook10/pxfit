@@ -140,7 +140,7 @@ export function toStyleSpec(node: FigmaNode, frame: FigmaNode): StyleSpec {
   return spec;
 }
 
-function isHugText({ type, style, layoutSizingHorizontal }: FigmaNode): boolean {
+export function isHugText({ type, style, layoutSizingHorizontal }: FigmaNode): boolean {
   return type === 'TEXT' && (layoutSizingHorizontal === 'HUG' || style?.textAutoResize === 'WIDTH_AND_HEIGHT');
 }
 

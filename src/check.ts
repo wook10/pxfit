@@ -1,7 +1,7 @@
 import { chromium, type Page } from 'playwright';
 
 import { compareSpecs, type Finding, type Status } from './compare.ts';
-import { hasLineHeight, isDrawn, textRounding, toStyleSpec, type FigmaNode } from './figma.ts';
+import { hasLineHeight, isDrawn, isHugText, textRounding, toStyleSpec, type FigmaNode } from './figma.ts';
 import { measure, settle, usedFonts, type Measured, type Rect, type UsedFont } from './measure.ts';
 import type { StyleSpec } from './spec.ts';
 
@@ -34,6 +34,8 @@ export interface CheckOptions {
   document: FigmaNode;
   viewport: { width: number; height: number };
   mapping?: Mapping;
+  /** 시안 글꼴 → 화면에서 일부러 대신 쓰는 글꼴 */
+  fonts?: Record<string, string>;
 }
 
 /** 연결된 레이어 하나. 두 상자는 시안과 화면 각각의 왼쪽 위에서 잰 값이다. */
@@ -45,11 +47,17 @@ interface Placed {
   error: number;
 }
 
-export async function check({ url, document, viewport, mapping = {} }: CheckOptions): Promise<CheckResult> {
+export async function check({ url, document, viewport, mapping = {}, fonts = {} }: CheckOptions): Promise<CheckResult> {
   const nodes = drawnNodes(document);
   const known = new Set(nodes.map(({ id }) => id));
   const unknown = Object.keys(mapping).filter((id) => !known.has(id));
   if (unknown.length > 0) throw new Error(`시안에 없거나 숨겨진 레이어가 연결되어 있습니다: ${unknown.join(', ')}`);
+
+  const families = new Set(nodes.filter(({ type }) => type === 'TEXT').map(({ style }) => style?.fontFamily));
+  const unused = Object.keys(fonts).filter((family) => !families.has(family));
+  if (unused.length > 0) {
+    throw new Error(`시안에서 쓰지 않는 글꼴입니다: ${unused.join(', ')} (시안의 글꼴: ${[...families].join(', ')})`);
+  }
 
   const browser = await chromium.launch();
   try {
@@ -57,7 +65,7 @@ export async function check({ url, document, viewport, mapping = {} }: CheckOpti
     const response = await page.goto(url);
     if (response && !response.ok()) throw new Error(`화면을 열 수 없습니다(${response.status()}): ${url}`);
     await settle(page);
-    return compareTree(document, mapping, await measureNodes(page, nodes, mapping));
+    return compareTree(document, mapping, fonts, await measureNodes(page, nodes, mapping));
   } finally {
     await browser.close();
   }
@@ -93,7 +101,12 @@ async function measureNodes(page: Page, nodes: FigmaNode[], mapping: Mapping): P
   return matches;
 }
 
-function compareTree(root: FigmaNode, mapping: Mapping, matches: Map<string, Match>): CheckResult {
+function compareTree(
+  root: FigmaNode,
+  mapping: Mapping,
+  substitutes: Record<string, string>,
+  matches: Map<string, Match>,
+): CheckResult {
   const rootCount = matches.get(root.id)?.elements.length ?? 0;
   if (rootCount !== 1) {
     throw new Error(
@@ -113,6 +126,7 @@ function compareTree(root: FigmaNode, mapping: Mapping, matches: Map<string, Mat
     const { elements = [], fonts = [] } = matches.get(node.id) ?? {};
     const design = toStyleSpec(node, root);
     design.opacity = (design.opacity ?? 1) * parentOpacity;
+    applySubstitutes(node, design, substitutes);
     let placed: Placed | undefined;
 
     const [element] = elements;
@@ -158,6 +172,18 @@ function compareTree(root: FigmaNode, mapping: Mapping, matches: Map<string, Mat
 
   for (const { status } of result.layers.flatMap(({ findings }) => findings)) result.counts[status]++;
   return result;
+}
+
+/** 글꼴을 바꾸면 글자 폭도 달라지므로, 그 폭에 맞춰 늘어나는 상자의 폭은 비교하지 않는다. */
+function applySubstitutes(node: FigmaNode, design: StyleSpec, substitutes: Record<string, string>) {
+  const substituteOf = ({ style }: FigmaNode) => substitutes[style?.fontFamily ?? ''];
+  const substitute = substituteOf(node);
+  if (design.typography && substitute) design.typography.fontFamily = substitute;
+
+  const replaced = design.hugsText && drawnNodes(node).find((text) => isHugText(text) && substituteOf(text));
+  if (!replaced) return;
+  const reason = `글꼴을 ${replaced.style?.fontFamily}에서 ${substituteOf(replaced)}(으)로 바꿔 글자 폭이 달라짐`;
+  design.unsupported = { ...design.unsupported, 'box.width': reason };
 }
 
 function isVisibleContent(node: FigmaNode, { fill, border, shadow, unsupported = {} }: StyleSpec): boolean {
