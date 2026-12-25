@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 
 import type { FigmaNode } from './figma.ts';
 import { readScript } from './figma-script.ts';
-import { pull, saveDesign, writeSpecs } from './snapshot.ts';
+import { pull, readToken, saveDesign, writeSpecs } from './snapshot.ts';
 
 const LINK = 'https://www.figma.com/design/AbC1/Name?node-id=1-2';
 const white = { type: 'SOLID', blendMode: 'NORMAL', color: { r: 1, g: 1, b: 1, a: 1 } };
@@ -55,6 +55,25 @@ afterEach(async () => {
 
 const respond = (body: unknown, init?: ResponseInit) =>
   mock.method(globalThis, 'fetch', async () => Response.json(body, init));
+
+describe('readToken', () => {
+  const original = process.env.FIGMA_TOKEN;
+  beforeEach(() => delete process.env.FIGMA_TOKEN);
+  afterEach(() => {
+    delete process.env.FIGMA_TOKEN;
+    if (original !== undefined) process.env.FIGMA_TOKEN = original;
+  });
+
+  it('.env에서 토큰만 읽고, 환경 변수가 있으면 그것을 먼저 쓴다', async () => {
+    const path = join(dir, '.env');
+    assert.equal(await readToken(path), undefined);
+    await writeFile(path, '\uFEFFFIGMA_TOKEN="from-file"\r\nPXLINT_OTHER=1\r\n');
+    assert.equal(await readToken(path), 'from-file');
+    assert.equal(process.env.PXLINT_OTHER, undefined);
+    process.env.FIGMA_TOKEN = 'from-env';
+    assert.equal(await readToken(path), 'from-env');
+  });
+});
 
 describe('pull', () => {
   it('토큰을 헤더로만 보내고, 저장 파일에는 남기지 않는다', async () => {

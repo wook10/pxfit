@@ -11,10 +11,10 @@ import { parseFigmaUrl } from './figma.ts';
 import { readScript } from './figma-script.ts';
 import { listFixes } from './fixes.ts';
 import { renderSpec } from './render-spec.ts';
-import { saveDesign, type Snapshot } from './snapshot.ts';
+import { NO_TOKEN, pull, readToken, saveDesign, type Snapshot } from './snapshot.ts';
 
 const INSTRUCTIONS = `피그마 시안과 브라우저에 그려진 화면의 수치를 비교한다.
-피그마 링크를 받았는데 저장된 시안이 없거나 시안이 바뀌었으면 design_script와 save_design으로 저장한다. 피그마 MCP가 연결되어 있으면 토큰이 필요 없다. 연결되어 있지 않으면 사용자에게 피그마 MCP를 연결하거나 FIGMA_TOKEN으로 pxlint pull을 실행해 달라고 한다.
+피그마 링크를 받았는데 저장된 시안이 없거나 시안이 바뀌었으면 pull로 저장한다. 토큰이 없다고 나오면 사용자에게 .env에 FIGMA_TOKEN을 직접 적어 달라고 한다. 토큰을 대화에 붙여넣게 하거나 .env를 열어 보지 않는다. 사용자가 토큰을 쓰지 않겠다고 하고 피그마 MCP가 연결되어 있으면 design_script와 save_design으로 저장한다.
 1. spec으로 시안의 수치와 레이어 ID를 읽는다.
 2. 화면 요소에 data-figma-id="<레이어 ID>"를 넣는다. 시안 전체에 해당하는 요소는 꼭 연결한다.
 3. check로 비교하고 fixes를 앞에서부터 고친 뒤 다시 check한다. 글꼴이나 글자 값을 고치면 뒤의 크기와 위치도 맞을 수 있다.
@@ -34,6 +34,20 @@ export function serveMcp() {
 
 function createServer(): McpServer {
   const server = new McpServer({ name: 'pxlint', version }, { instructions: INSTRUCTIONS });
+
+  server.registerTool(
+    'pull',
+    {
+      title: '피그마에서 시안 받기',
+      description: `피그마 링크의 시안을 받아 ${DIR} 폴더에 저장하고 파일 경로를 돌려준다. 같은 시안이 있으면 덮어쓴다. .env나 환경 변수의 FIGMA_TOKEN을 쓴다.`,
+      inputSchema: z.object({ url: figmaUrl }),
+    },
+    async ({ url }) => {
+      const token = await readToken();
+      if (!token) throw new Error(NO_TOKEN);
+      return text(await pull(url, token, DIR));
+    },
+  );
 
   server.registerTool(
     'design_script',
