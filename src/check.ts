@@ -1,12 +1,14 @@
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 
 import { chromium, type CDPSession, type Page } from 'playwright';
 
 import { compareSpecs, type Finding, type Status } from './compare.ts';
 import type { CheckInput } from './config.ts';
-import { hasLineHeight, isDrawn, isHugText, textRounding, toStyleSpec, type FigmaNode } from './figma.ts';
+import { hasLineHeight, isDrawn, isGraphic, isHugText, textRounding, toStyleSpec, type FigmaNode } from './figma.ts';
 import { forceStates, measure, settle, usedFonts, type Measured, type Rect, type UsedFont } from './measure.ts';
-import type { Snapshot } from './snapshot.ts';
+import { comparePixels, type PixelResult, type Region } from './pixels.ts';
+import { imagePathOf, type Snapshot } from './snapshot.ts';
 import type { StyleSpec } from './spec.ts';
 
 /**
@@ -41,6 +43,8 @@ export interface CheckOptions {
   mapping?: Mapping;
   /** 시안 글꼴 → 화면에서 일부러 대신 쓰는 글꼴 */
   fonts?: Record<string, string>;
+  /** 시안 전체를 1배로 그린 PNG. 없으면 아이콘과 그림은 미검사로 남긴다. */
+  image?: Buffer;
   /** 마우스를 올린 모습으로 잴 레이어 ID */
   hover?: string;
   /** 키보드로 선택한 모습으로 잴 레이어 ID */
@@ -62,11 +66,13 @@ export async function checkFiles({ snapshot, map, ...options }: CheckInput): Pro
   const size = options.viewport ?? document.absoluteBoundingBox;
   if (!size) throw new Error('시안 크기를 알 수 없습니다. 브라우저 크기(viewport)를 정해 주세요');
   const viewport = { width: Math.round(size.width), height: Math.round(size.height) };
-  return check({ ...options, document, mapping, viewport });
+  const imagePath = imagePathOf(snapshot);
+  const image = existsSync(imagePath) ? await readFile(imagePath) : undefined;
+  return check({ ...options, document, mapping, viewport, image });
 }
 
 export async function check(options: CheckOptions): Promise<CheckResult> {
-  const { url, document, viewport, mapping = {}, fonts = {}, hover, focus } = options;
+  const { url, document, viewport, mapping = {}, fonts = {}, image, hover, focus } = options;
   const nodes = drawnNodes(document);
   const known = new Set(nodes.map(({ id }) => id));
   const unknown = Object.keys(mapping).filter((id) => !known.has(id));
@@ -97,10 +103,24 @@ export async function check(options: CheckOptions): Promise<CheckResult> {
       });
       await settle(page);
     }
-    return compareTree(document, mapping, fonts, await measureNodes(page, cdp, nodes, mapping));
+    const matches = await measureNodes(page, cdp, nodes, mapping);
+    const regions = pixelRegions(document, matches);
+    let pixels: PixelFindings = new Map(regions.map(({ id }) => [id, '시안 그림이 없음. pull을 다시 실행해야 함']));
+    if (image && regions.length > 0) {
+      const rendered = await page.screenshot({ fullPage: true, animations: 'disabled' });
+      const masks = nodes.filter(({ type }) => type === 'TEXT').flatMap((node) => designRect(node, document) ?? []);
+      const size = document.absoluteBoundingBox!;
+      const results = await comparePixels(browser, { design: image, rendered }, size, regions, masks);
+      pixels = results ?? new Map(regions.map(({ id }) => [id, '시안 그림의 크기가 시안과 다름']));
+    }
+    return compareTree(document, mapping, fonts, matches, pixels);
   } finally {
     await browser.close();
   }
+}
+
+function hasText(node: FigmaNode): boolean {
+  return drawnNodes(node).some(({ type }) => type === 'TEXT');
 }
 
 function drawnNodes(node: FigmaNode): FigmaNode[] {
@@ -144,11 +164,50 @@ async function measureNodes(
   return matches;
 }
 
+function designRect({ absoluteBoundingBox: box }: FigmaNode, root: FigmaNode): Rect | undefined {
+  const origin = root.absoluteBoundingBox;
+  return box && origin ? { ...box, x: box.x - origin.x, y: box.y - origin.y } : undefined;
+}
+
+/**
+ * 그림으로 비교할 자리를 고른다. 아이콘은 안쪽 도형 대신 그것을 담은 요소만 연결하는 일이 많으므로,
+ * 연결되지 않은 도형은 글자가 없는 가장 가까운 상자에서 비교한다.
+ */
+function pixelRegions(root: FigmaNode, matches: Map<string, Match>): Region[] {
+  const isMatched = ({ id }: FigmaNode) => matches.get(id)?.elements.length === 1;
+  const drawnChildren = (node: FigmaNode) => (node.children ?? []).filter(isDrawn);
+  const holdsGraphic = (node: FigmaNode): boolean =>
+    drawnChildren(node).some((child) => !isMatched(child) && (isGraphic(child) || holdsGraphic(child)));
+
+  return drawnNodes(root).flatMap((node) => {
+    const [element] = matches.get(node.id)?.elements ?? [];
+    const design = designRect(node, root);
+    if (!element || !design || !isMatched(node)) return [];
+    return isGraphic(node) || (holdsGraphic(node) && !hasText(node)) ? [{ id: node.id, design, rendered: element.box }] : [];
+  });
+}
+
+/** 레이어 ID → 비교 결과나 비교하지 못한 이유 */
+type PixelFindings = Map<string, PixelResult | string>;
+
+// 이보다 적게 다르면 그리는 방식의 차이로 본다.
+const PIXEL_RATIO = 0.01;
+
+function pixelFinding(result: PixelResult | string): Finding {
+  const path = 'pixels';
+  if (typeof result === 'string') return { path, status: 'unchecked', reason: result };
+  const { total, different } = result;
+  if (total === 0) return { path, status: 'unchecked', reason: '글자에 모두 가려져 있음' };
+  if (different / total <= PIXEL_RATIO) return { path, status: 'pass' };
+  return { path, status: 'fail', reason: `그림이 ${((different / total) * 100).toFixed(1)}% 다름` };
+}
+
 function compareTree(
   root: FigmaNode,
   mapping: Mapping,
   substitutes: Record<string, string>,
   matches: Map<string, Match>,
+  pixels: PixelFindings,
 ): CheckResult {
   const rootCount = matches.get(root.id)?.elements.length ?? 0;
   if (rootCount !== 1) {
@@ -164,6 +223,7 @@ function compareTree(
     parent?: FigmaNode,
     ancestor?: Placed,
     previous?: Placed,
+    isCovered = false,
   ): Placed | undefined => {
     const { selector: mapped, skip } = entryOf(mapping, node.id);
     const layer = { id: node.id, name: node.name, selector: selectorOf(mapping, node.id) };
@@ -171,6 +231,9 @@ function compareTree(
     const design = toStyleSpec(node, root);
     design.opacity = (design.opacity ?? 1) * parentOpacity;
     applySubstitutes(node, design, substitutes);
+    const pixelResult = pixels.get(node.id);
+    const isPictured = typeof pixelResult === 'object' && pixelResult.total > 0;
+    const coversChildren = isCovered || (isPictured && !hasText(node));
     let placed: Placed | undefined;
 
     const [element] = elements;
@@ -190,7 +253,13 @@ function compareTree(
         gap: parent?.layoutMode === 'VERTICAL' ? error + (previous?.error ?? 0) : 0,
       };
       design.unsupported = { ...design.unsupported, ...skip };
-      const { findings } = compareSpecs(design, rendered);
+      // 그림으로 비교한 칠과 선은 수치로 비교하지 못했다고 다시 알리지 않는다.
+      const isRedundant = ({ path, status }: Finding) =>
+        isPictured && isGraphic(node) && status === 'unchecked' && /^(radius|fill|border)\b/.test(path) && !skip?.[path];
+      const findings = compareSpecs(design, rendered).findings.filter((finding) => !isRedundant(finding));
+      if (pixelResult !== undefined) {
+        findings.push(skip?.pixels ? { path: 'pixels', status: 'unchecked', reason: skip.pixels } : pixelFinding(pixelResult));
+      }
       result.layers.push({ ...layer, findings, origin });
     } else if (elements.length > 1 || mapped) {
       const reason =
@@ -198,16 +267,15 @@ function compareTree(
           ? `요소 ${elements.length}개가 연결됨. 매핑 파일에서 ">> nth=0"처럼 순번을 정해야 함`
           : `셀렉터와 맞는 요소가 없음: ${mapped}`;
       result.layers.push({ ...layer, findings: [{ path: 'selector', status: 'fail', reason }] });
-    } else if (isVisibleContent(node, design)) {
-      result.unmapped.push({ id: node.id, name: node.name });
-    } else {
-      result.unmappedOther++;
+    } else if (!isCovered) {
+      if (isVisibleContent(node, design)) result.unmapped.push({ id: node.id, name: node.name });
+      else result.unmappedOther++;
     }
 
     let previousChild: Placed | undefined;
     for (const child of (node.children ?? []).filter(isDrawn)) {
       const isInFlow = child.layoutPositioning !== 'ABSOLUTE';
-      const placedChild = visit(child, design.opacity, node, placed ?? ancestor, isInFlow ? previousChild : undefined);
+      const placedChild = visit(child, design.opacity, node, placed ?? ancestor, isInFlow ? previousChild : undefined, coversChildren);
       if (isInFlow) previousChild = placedChild;
     }
     return placed;
