@@ -93,6 +93,19 @@ pxlint check
 <header data-figma-id="1:2 5:6">
 ```
 
+### 6. hover와 focus 비교
+
+hover나 focus 모습을 그린 시안을 따로 `pull`로 저장하고, 그 모습으로 볼 요소의 레이어 ID를 적습니다. ID는 그 시안에 있는 것이어야 합니다.
+
+```sh
+pxlint check http://localhost:3000 pxlint/<hover 시안>.json --hover 1:3
+pxlint check http://localhost:3000 pxlint/<focus 시안>.json --focus 1:3
+```
+
+설정 파일에는 `"hover": "1:3"`처럼 적습니다. 실제로 마우스를 올리지 않고 CSS의 `:hover`, `:focus`, `:focus-visible` 모습을 고정해서 재며, 조상 요소의 `:hover`와 `:focus-within`도 함께 적용합니다.
+
+포커스 링처럼 `outline`으로 그린 선은 테두리로 비교합니다. 테두리와 `outline`을 함께 쓰면 `outline`은 미검사로 남깁니다.
+
 ## AI와 함께 쓰기
 
 MCP 서버를 연결하면 AI가 시안 수치를 읽고, 화면을 검사해 고칠 값의 목록을 받고, 고친 뒤 다시 검사할 수 있습니다. Claude Code라면 화면을 만드는 프로젝트 폴더에서 한 번 실행합니다.
@@ -125,6 +138,7 @@ claude mcp add pxlint -- node <pxlint를 받은 폴더>/src/cli.ts mcp
 ## 아직 안 되는 것
 
 - 안쪽 그림자로 그린 선은 테두리와 똑같이 보여도 실패로 나옵니다.
+- 자바스크립트로 바꾸는 hover·focus 모습(마우스를 올리면 나타나는 메뉴 등)은 볼 수 없습니다.
 - 로그인이 필요한 화면은 열 수 없습니다.
 - 아이콘 모양, 이미지, 그라데이션은 비교하지 않습니다.
 

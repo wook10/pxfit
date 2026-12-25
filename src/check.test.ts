@@ -66,6 +66,7 @@ async function run(
   body: string,
   mapping?: Mapping,
   fonts?: Record<string, string>,
+  states?: { hover?: string; focus?: string },
 ): Promise<CheckResult> {
   const html = `<!doctype html><meta charset="utf-8"><style>
     * { box-sizing: border-box; margin: 0 }
@@ -77,6 +78,7 @@ async function run(
     viewport: { width: 400, height: 300 },
     mapping,
     fonts,
+    ...states,
   });
 }
 
@@ -219,6 +221,43 @@ describe('check', { concurrency: 4 }, () => {
     const wrong = await run(page([wrapper]), html, {}, { 'Design Font': 'Other Font' });
     assert.deepEqual(paths(wrong, 'fail'), ['1:3 typography.fontFamily']);
     await assert.rejects(run(page([wrapper]), html, {}, { Typo: 'Other Font' }), /쓰지 않는 글꼴입니다: Typo \(시안의 글꼴: Design Font\)/);
+  });
+
+  it('마우스를 올린 요소와 그 조상의 hover 모습을 움직임이 끝난 상태로 잰다', async () => {
+    const red = { fills: [solid(255, 0, 0)] };
+    const design = page([box('1:2', 0, { ...red, children: [box('1:3', 0, red)] }), box('1:4', 40)]);
+    const html = `<style>i{display:block;width:100px;height:40px}
+        .card:hover,.card:hover .button:hover,.other:hover{background:#f00} .button{transition:background 5s 1s}</style>
+      <i class="card" data-figma-id="1:2"><i class="button" data-figma-id="1:3"></i></i>
+      <i class="other" data-figma-id="1:4"></i>`;
+    const backgrounds = ['1:2 fill.background', '1:3 fill.background'];
+    assert.deepEqual(paths(await run(design, html), 'fail'), backgrounds);
+    assert.deepEqual(paths(await run(design, html, {}, {}, { hover: '1:3' }), 'fail'), []);
+  });
+
+  it('focus 모습을 재고, outline은 테두리로 비교한다', async () => {
+    const ring: Partial<FigmaNode> = { strokes: [solid(0, 0, 255)], strokeWeight: 2, strokeAlign: 'OUTSIDE' };
+    const design = (changes: Partial<FigmaNode>) => {
+      const button = box('1:3', 0, { ...rect(10, 10, 100, 40), ...changes });
+      return page([box('1:2', 0, { ...rect(0, 0, 400, 60), fills: [solid(255, 0, 0)], children: [button] })]);
+    };
+    const html = (outline: string) => `<style>div{padding:10px} div:focus-within{background:#f00}
+        button{display:block;width:100px;height:40px;border:0;background:none;outline:0}
+        button:focus-visible{outline:${outline}}</style>
+      <div data-figma-id="1:2"><button data-figma-id="1:3"></button></div>`;
+    const failures = async (changes: Partial<FigmaNode>, outline: string) =>
+      paths(await run(design(changes), html(outline), {}, {}, { focus: '1:3' }), 'fail');
+
+    assert.deepEqual(await failures(ring, '2px solid #00f'), []);
+    assert.ok((await failures(ring, '3px solid #00f')).includes('1:3 border.top.width'));
+    const extra = await failures({}, '2px solid #00f');
+    assert.ok(extra.length > 0 && extra.every((path) => path.startsWith('1:3 border')), extra.join());
+  });
+
+  it('상태를 볼 레이어가 시안에 없거나 요소 하나와 연결되지 않으면 멈춘다', async () => {
+    const design = page([box('1:2', 0)]);
+    await assert.rejects(run(design, '', {}, {}, { hover: '7:7' }), /시안에 없거나 숨겨져 있습니다: 7:7/);
+    await assert.rejects(run(design, '', {}, {}, { focus: '1:2' }), /1:2.*0개 연결됨/);
   });
 
   it('위치를 잴 기준이 없거나 매핑이 시안과 맞지 않으면 멈춘다', async () => {

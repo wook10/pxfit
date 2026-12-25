@@ -16,12 +16,20 @@ const USAGE = `사용법:
     --viewport 1920x1080             브라우저 크기 (기본값: 시안 크기)
     --map <매핑.json>                 레이어 ID와 셀렉터를 짝지은 파일
     --font "시안 글꼴=화면 글꼴"         일부러 바꿔 쓰는 글꼴 (여러 번 쓸 수 있음)
+    --hover <레이어 ID>               마우스를 올린 모습으로 비교
+    --focus <레이어 ID>               키보드로 선택한 모습으로 비교
   pxlint check                       ${CONFIG_PATH}에 적은 화면을 모두 비교
   pxlint mcp                         AI가 쓰는 MCP 서버 실행 (stdio)`;
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { viewport: { type: 'string' }, map: { type: 'string' }, font: { type: 'string', multiple: true } },
+  options: {
+    viewport: { type: 'string' },
+    map: { type: 'string' },
+    font: { type: 'string', multiple: true },
+    hover: { type: 'string' },
+    focus: { type: 'string' },
+  },
 });
 const [command, target, snapshotPath] = positionals;
 const token = process.env.FIGMA_TOKEN;
@@ -40,6 +48,8 @@ if (command === 'pull' && target) {
     map: values.map,
     viewport: parseViewport(values.viewport),
     fonts: parseFonts(values.font),
+    hover: values.hover,
+    focus: values.focus,
   });
   console.log(renderReport(result));
   if (result.counts.fail > 0) process.exitCode = 1;
@@ -56,8 +66,14 @@ async function checkAll() {
   const screens = await loadConfig(CONFIG_PATH);
   let failed = 0;
   for (const screen of screens) {
-    const size = screen.viewport ? `, ${screen.viewport.width}x${screen.viewport.height}` : '';
-    console.log(`■ ${screen.url} (${screen.snapshot}${size})`);
+    const { url, snapshot, viewport, hover, focus } = screen;
+    const details = [
+      snapshot,
+      viewport && `${viewport.width}x${viewport.height}`,
+      hover && `hover ${hover}`,
+      focus && `focus ${focus}`,
+    ];
+    console.log(`■ ${url} (${details.filter(Boolean).join(', ')})`);
     try {
       const result = await checkFiles(screen);
       console.log(renderReport(result));

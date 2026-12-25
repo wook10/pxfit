@@ -1,4 +1,4 @@
-import type { CDPSession, Page } from 'playwright';
+import type { CDPSession, Locator, Page } from 'playwright';
 
 import type { BorderSide, RGBA, Shadow } from './spec.ts';
 
@@ -24,6 +24,8 @@ export interface Measured {
   hasBackgroundImage: boolean;
   border: { top?: BorderSide; right?: BorderSide; bottom?: BorderSide; left?: BorderSide };
   borderStyles: string[];
+  /** offset은 상자 끝에서 바깥으로 떨어진 거리 */
+  outline?: BorderSide & { style: string; offset: number };
   shadow: Shadow[];
   fontFamily: string;
   fontSize: number;
@@ -75,12 +77,40 @@ export function measure(page: Page, selector: string): Promise<Measured[]> {
 
 /** 요소의 글자를 그리는 데 실제로 쓰인 글꼴. CSS에 적힌 이름이 아니라 대체 글꼴까지 드러난다. */
 export async function usedFonts(page: Page, cdp: CDPSession, selector: string): Promise<UsedFont[]> {
-  await page.locator(selector).evaluate((element) => Object.assign(globalThis, { __pxlintElement: element }));
-  const { result } = await cdp.send('Runtime.evaluate', { expression: 'globalThis.__pxlintElement' });
-  if (!result.objectId) throw new Error(`요소를 찾을 수 없습니다: ${selector}`);
-  const { nodeId } = await cdp.send('DOM.requestNode', { objectId: result.objectId });
+  const nodeId = await nodeIdOf(cdp, page.locator(selector));
   const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId });
   return fonts;
+}
+
+/**
+ * 마우스를 올리거나 키보드로 선택한 모습을 cdp 세션이 열려 있는 동안 고정한다.
+ * 실제로도 조상까지 :hover와 :focus-within이 되므로 함께 고정한다.
+ */
+export async function forceStates(page: Page, cdp: CDPSession, states: { hover?: string; focus?: string }): Promise<void> {
+  const classes = new Map<number, string[]>();
+  const add = async (locator: Locator, ...names: string[]) => {
+    for (const element of await locator.all()) {
+      const nodeId = await nodeIdOf(cdp, element);
+      classes.set(nodeId, [...(classes.get(nodeId) ?? []), ...names]);
+    }
+  };
+  const withAncestors = (selector: string) => page.locator(selector).locator('xpath=ancestor-or-self::*');
+  if (states.hover) await add(withAncestors(states.hover), 'hover');
+  if (states.focus) {
+    await add(withAncestors(states.focus), 'focus-within');
+    await add(page.locator(states.focus), 'focus', 'focus-visible');
+  }
+  for (const [nodeId, forcedPseudoClasses] of classes) {
+    await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses });
+  }
+}
+
+async function nodeIdOf(cdp: CDPSession, locator: Locator): Promise<number> {
+  await locator.evaluate((element) => Object.assign(globalThis, { __pxlintElement: element }));
+  const { result } = await cdp.send('Runtime.evaluate', { expression: 'globalThis.__pxlintElement' });
+  if (!result.objectId) throw new Error(`요소를 찾을 수 없습니다: ${locator}`);
+  const { nodeId } = await cdp.send('DOM.requestNode', { objectId: result.objectId });
+  return nodeId;
 }
 
 // 브라우저 안에서 실행되므로 이 함수 밖의 값은 쓸 수 없다.
@@ -172,6 +202,9 @@ function measureInPage(elements: Element[]): Measured[] {
       borderStyles.push(style.getPropertyValue(`border-${side}-style`));
     }
 
+    const outlineWidth = style.outlineStyle === 'none' ? 0 : parseFloat(style.outlineWidth);
+    const outlineColor = toColor(style.outlineColor);
+
     const toRadius = (css: string): [number, number] => {
       const [horizontal = '0', vertical = horizontal] = css.split(' ');
       const px = (value: string, size: number) => (value.endsWith('%') ? (parseFloat(value) / 100) * size : parseFloat(value));
@@ -198,6 +231,10 @@ function measureInPage(elements: Element[]): Measured[] {
       hasBackgroundImage: style.backgroundImage !== 'none',
       border,
       borderStyles,
+      outline:
+        outlineWidth > 0 && outlineColor.a > 0
+          ? { width: outlineWidth, color: outlineColor, style: style.outlineStyle, offset: parseFloat(style.outlineOffset) }
+          : undefined,
       shadow: toShadows(style.boxShadow),
       fontFamily: style.fontFamily,
       fontSize: parseFloat(style.fontSize),

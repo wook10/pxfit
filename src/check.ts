@@ -1,11 +1,11 @@
 import { readFile } from 'node:fs/promises';
 
-import { chromium, type Page } from 'playwright';
+import { chromium, type CDPSession, type Page } from 'playwright';
 
 import { compareSpecs, type Finding, type Status } from './compare.ts';
 import type { CheckInput } from './config.ts';
 import { hasLineHeight, isDrawn, isHugText, textRounding, toStyleSpec, type FigmaNode } from './figma.ts';
-import { measure, settle, usedFonts, type Measured, type Rect, type UsedFont } from './measure.ts';
+import { forceStates, measure, settle, usedFonts, type Measured, type Rect, type UsedFont } from './measure.ts';
 import type { Snapshot } from './snapshot.ts';
 import type { StyleSpec } from './spec.ts';
 
@@ -41,6 +41,10 @@ export interface CheckOptions {
   mapping?: Mapping;
   /** 시안 글꼴 → 화면에서 일부러 대신 쓰는 글꼴 */
   fonts?: Record<string, string>;
+  /** 마우스를 올린 모습으로 잴 레이어 ID */
+  hover?: string;
+  /** 키보드로 선택한 모습으로 잴 레이어 ID */
+  focus?: string;
 }
 
 /** 연결된 레이어 하나. 두 상자는 시안과 화면 각각의 왼쪽 위에서 잰 값이다. */
@@ -61,11 +65,14 @@ export async function checkFiles({ snapshot, map, ...options }: CheckInput): Pro
   return check({ ...options, document, mapping, viewport });
 }
 
-export async function check({ url, document, viewport, mapping = {}, fonts = {} }: CheckOptions): Promise<CheckResult> {
+export async function check(options: CheckOptions): Promise<CheckResult> {
+  const { url, document, viewport, mapping = {}, fonts = {}, hover, focus } = options;
   const nodes = drawnNodes(document);
   const known = new Set(nodes.map(({ id }) => id));
   const unknown = Object.keys(mapping).filter((id) => !known.has(id));
   if (unknown.length > 0) throw new Error(`시안에 없거나 숨겨진 레이어가 연결되어 있습니다: ${unknown.join(', ')}`);
+  const missing = [hover, focus].filter((id) => id !== undefined && !known.has(id));
+  if (missing.length > 0) throw new Error(`hover나 focus로 볼 레이어가 시안에 없거나 숨겨져 있습니다: ${missing.join(', ')}`);
 
   const families = new Set(nodes.filter(({ type }) => type === 'TEXT').map(({ style }) => style?.fontFamily));
   const unused = Object.keys(fonts).filter((family) => !families.has(family));
@@ -79,7 +86,18 @@ export async function check({ url, document, viewport, mapping = {}, fonts = {} 
     const response = await page.goto(url);
     if (response && !response.ok()) throw new Error(`화면을 열 수 없습니다(${response.status()}): ${url}`);
     await settle(page);
-    return compareTree(document, mapping, fonts, await measureNodes(page, nodes, mapping));
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('DOM.enable');
+    await cdp.send('CSS.enable');
+    await cdp.send('DOM.getDocument');
+    if (hover || focus) {
+      await forceStates(page, cdp, {
+        hover: hover && (await stateSelector(page, mapping, hover)),
+        focus: focus && (await stateSelector(page, mapping, focus)),
+      });
+      await settle(page);
+    }
+    return compareTree(document, mapping, fonts, await measureNodes(page, cdp, nodes, mapping));
   } finally {
     await browser.close();
   }
@@ -98,17 +116,24 @@ function selectorOf(mapping: Mapping, id: string): string {
   return entryOf(mapping, id).selector ?? `[data-figma-id~=${JSON.stringify(id)}]`;
 }
 
+async function stateSelector(page: Page, mapping: Mapping, id: string): Promise<string> {
+  const selector = selectorOf(mapping, id);
+  const count = await page.locator(selector).count();
+  if (count !== 1) throw new Error(`hover나 focus로 볼 레이어(${id})를 화면 요소 하나와 연결해야 합니다(지금 ${count}개 연결됨)`);
+  return selector;
+}
+
 interface Match {
   elements: Measured[];
   fonts: UsedFont[];
 }
 
-async function measureNodes(page: Page, nodes: FigmaNode[], mapping: Mapping): Promise<Map<string, Match>> {
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('DOM.enable');
-  await cdp.send('CSS.enable');
-  await cdp.send('DOM.getDocument');
-
+async function measureNodes(
+  page: Page,
+  cdp: CDPSession,
+  nodes: FigmaNode[],
+  mapping: Mapping,
+): Promise<Map<string, Match>> {
   const matches = new Map<string, Match>();
   for (const { id, type } of nodes) {
     const selector = selectorOf(mapping, id);
@@ -212,7 +237,7 @@ function isVisibleContent(node: FigmaNode, { fill, border, shadow, unsupported =
 }
 
 function toRenderedSpec(node: FigmaNode, design: StyleSpec, element: Measured, fonts: UsedFont[]): StyleSpec {
-  const { box, text, border, shadow, background, hasBackgroundImage, borderStyles, opacity } = element;
+  const { box, text, shadow, background, hasBackgroundImage, opacity } = element;
   const unsupported: Record<string, string> = {};
   const spec: StyleSpec = { box, opacity, unsupported };
 
@@ -240,10 +265,30 @@ function toRenderedSpec(node: FigmaNode, design: StyleSpec, element: Measured, f
 
   spec.fill = { background };
   if (hasBackgroundImage) unsupported['fill.background'] = '배경 이미지나 그라데이션';
-  spec.border = border;
-  if (borderStyles.some((style) => style !== 'solid')) unsupported['border.style'] = borderStyles.join(', ');
+  readLines(design, element, spec, unsupported);
   spec.shadow = shadow;
   return spec;
+}
+
+/** 포커스 링처럼 outline만 있으면 테두리로 비교한다. */
+function readLines(design: StyleSpec, element: Measured, spec: StyleSpec, unsupported: Record<string, string>) {
+  const { outline, border } = element;
+  const hasBorder = Object.keys(border).length > 0;
+  const styles = outline && !hasBorder ? [outline.style] : element.borderStyles;
+  spec.border = border;
+  if (styles.some((style) => style !== 'solid')) unsupported['border.style'] = styles.join(', ');
+  if (!outline) return;
+  if (hasBorder) {
+    unsupported.outline = '테두리와 함께 쓴 outline은 비교할 수 없음';
+    return;
+  }
+  const side = { width: outline.width, color: outline.color };
+  spec.border = { top: side, right: side, bottom: side, left: side };
+  if (!design.border || !spec.box) return;
+  // 시안 상자에는 바깥 선이 들어 있지만 CSS 상자에는 outline이 빠져 있다.
+  const outset = outline.width + outline.offset;
+  const { x = 0, y = 0, width = 0, height = 0 } = spec.box;
+  spec.box = { x: x - outset, y: y - outset, width: width + outset * 2, height: height + outset * 2 };
 }
 
 /** 반지름이 짧은 변의 절반을 넘으면 999px과 9999px은 똑같이 보이므로 시안 값으로 맞춘다. */
