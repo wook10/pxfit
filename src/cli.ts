@@ -9,10 +9,10 @@ import { CONFIG_PATH, DIR, loadConfig, type CheckInput } from './config.ts';
 import { isFailed, renderHtml, type Screen } from './html-report.ts';
 import { serveMcp } from './mcp.ts';
 import { renderReport } from './report.ts';
-import { pull, writeSpecs } from './snapshot.ts';
+import { NO_TOKEN, pull, readToken, writeSpecs } from './snapshot.ts';
 
 const USAGE = `사용법:
-  pxlint pull "<피그마 링크>"          시안을 ${DIR}/에 JSON으로 저장 (FIGMA_TOKEN 환경 변수 필요)
+  pxlint pull "<피그마 링크>"          시안을 ${DIR}/에 JSON으로 저장 (.env나 환경 변수에 FIGMA_TOKEN 필요)
   pxlint spec                         저장된 시안으로 수치 명세 생성
   pxlint check <화면 주소> <시안.json>  화면을 재서 시안과 비교, 다르면 실패
     --viewport 1920x1080             브라우저 크기 (기본값: 시안 크기)
@@ -36,11 +36,11 @@ const { positionals, values } = parseArgs({
   },
 });
 const [command, target, snapshotPath] = positionals;
-const token = process.env.FIGMA_TOKEN;
 
 if (command === 'pull' && target) {
+  const token = await readToken();
   if (token) console.log(await pull(target, token, DIR));
-  else fail('FIGMA_TOKEN 환경 변수에 피그마 토큰을 넣어 주세요');
+  else fail(NO_TOKEN);
 } else if (command === 'spec') {
   const paths = existsSync(DIR) ? await writeSpecs(DIR) : [];
   if (paths.length > 0) console.log(paths.join('\n'));

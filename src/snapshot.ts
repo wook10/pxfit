@@ -1,5 +1,7 @@
+import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { parseEnv } from 'node:util';
 
 import { isDrawn, isGraphic, parseFigmaUrl, type FigmaNode, type FigmaPaint, type FigmaRef } from './figma.ts';
 import { hashText } from './figma-script.ts';
@@ -14,6 +16,16 @@ export interface Snapshot extends FigmaRef {
 interface NodesResponse {
   lastModified: string;
   nodes: Record<string, { document: FigmaNode } | null>;
+}
+
+export const NO_TOKEN = '피그마 토큰이 없습니다. 이 폴더의 .env 파일에 FIGMA_TOKEN=<토큰>을 적거나 환경 변수로 넣어 주세요';
+
+/** 환경 변수, 없으면 .env의 FIGMA_TOKEN. 프로젝트의 다른 값까지 적용되지 않게 토큰만 꺼낸다. */
+export async function readToken(path = '.env'): Promise<string | undefined> {
+  if (process.env.FIGMA_TOKEN) return process.env.FIGMA_TOKEN;
+  if (!existsSync(path)) return undefined;
+  // 윈도우 편집기가 앞에 붙이는 BOM이 있으면 첫 줄의 이름을 읽지 못한다.
+  return parseEnv((await readFile(path, 'utf8')).replace(/^\uFEFF/, '')).FIGMA_TOKEN;
 }
 
 /** 시안을 받아 dir에 저장하고 파일 경로를 돌려준다. 같은 시안을 다시 받으면 덮어쓴다. */

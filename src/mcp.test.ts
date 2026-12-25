@@ -57,7 +57,8 @@ describe('mcp', () => {
     dir = await mkdtemp(join(tmpdir(), 'pxlint-'));
     path = join(dir, 'design.json');
     await writeFile(path, JSON.stringify(snapshot));
-    server = spawn(process.execPath, [fileURLToPath(new URL('./cli.ts', import.meta.url)), 'mcp']);
+    const { FIGMA_TOKEN, ...env } = process.env;
+    server = spawn(process.execPath, [fileURLToPath(new URL('./cli.ts', import.meta.url)), 'mcp'], { cwd: dir, env });
     lines = createInterface({ input: server.stdout })[Symbol.asyncIterator]();
     await request('initialize', {
       protocolVersion: '2025-06-18',
@@ -75,8 +76,14 @@ describe('mcp', () => {
 
   it('spec과 check 도구를 알려주고 시안 수치를 돌려준다', async () => {
     const { tools } = await request<{ tools: { name: string }[] }>('tools/list', {});
-    assert.deepEqual(tools.map(({ name }) => name), ['design_script', 'save_design', 'spec', 'check']);
+    assert.deepEqual(tools.map(({ name }) => name), ['pull', 'design_script', 'save_design', 'spec', 'check']);
     assert.match((await call('spec', { snapshot: path })).content[0]!.text, /`1:2`/);
+  });
+
+  it('토큰이 없으면 어디에 넣을지 알려준다', async () => {
+    const { isError, content } = await call('pull', { url: 'https://www.figma.com/design/AbC1/Name?node-id=1-2' });
+    assert.equal(isError, true);
+    assert.match(content[0]!.text, /\.env.*FIGMA_TOKEN/);
   });
 
   it('시안을 읽을 코드와 다음에 할 일을 알려준다', async () => {
