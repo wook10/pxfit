@@ -7,11 +7,11 @@ import { check, type Mapping } from './check.ts';
 import { renderReport } from './report.ts';
 import { pull, writeSpecs, type Snapshot } from './snapshot.ts';
 
-const DIR = 'pxfit';
+const DIR = 'pxlint';
 const USAGE = `사용법:
-  pxfit pull "<피그마 링크>"          시안을 ${DIR}/에 JSON으로 저장 (FIGMA_TOKEN 환경 변수 필요)
-  pxfit spec                         저장된 시안으로 수치 명세 생성
-  pxfit check <화면 주소> <시안.json>  화면을 재서 시안과 비교, 다르면 실패
+  pxlint pull "<피그마 링크>"          시안을 ${DIR}/에 JSON으로 저장 (FIGMA_TOKEN 환경 변수 필요)
+  pxlint spec                         저장된 시안으로 수치 명세 생성
+  pxlint check <화면 주소> <시안.json>  화면을 재서 시안과 비교, 다르면 실패
     --viewport 1920x1080             브라우저 크기 (기본값: 시안 크기)
     --map <매핑.json>                 레이어 ID와 셀렉터를 짝지은 파일
     --font "시안 글꼴=화면 글꼴"         일부러 바꿔 쓰는 글꼴 (여러 번 쓸 수 있음)`;

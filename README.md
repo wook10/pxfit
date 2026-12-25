@@ -1,4 +1,4 @@
-# pxfit
+# pxlint
 
 피그마 시안의 값과 브라우저에 실제로 그려진 값을 요소별로 비교하고, 다르면 실패하는 명령줄 도구입니다.
 
@@ -7,14 +7,14 @@
 Node.js 22.18 이상이 필요합니다. 아직 npm에 배포하지 않아 레포를 받아서 씁니다.
 
 ```sh
-git clone https://github.com/wook10/pxfit.git
-cd pxfit
+git clone https://github.com/wook10/pxlint.git
+cd pxlint
 npm install
 npx playwright install chromium
 npm link
 ```
 
-`npm link`를 하면 다른 폴더에서도 `pxfit` 명령을 쓸 수 있습니다.
+`npm link`를 하면 다른 폴더에서도 `pxlint` 명령을 쓸 수 있습니다.
 
 ## 사용법
 
@@ -23,15 +23,15 @@ npm link
 피그마에서 `file_content:read` 권한이 있는 토큰을 만들어 `FIGMA_TOKEN` 환경 변수에 넣고, 비교할 프레임의 링크로 실행합니다.
 
 ```sh
-pxfit pull "<피그마 링크>"
+pxlint pull "<피그마 링크>"
 ```
 
-실행한 폴더의 `pxfit/`에 시안이 JSON으로 저장됩니다. 공개 레포라면 이 폴더를 `.gitignore`에 넣으세요.
+실행한 폴더의 `pxlint/`에 시안이 JSON으로 저장됩니다. 공개 레포라면 이 폴더를 `.gitignore`에 넣으세요.
 
 ### 2. 수치 명세 만들기
 
 ```sh
-pxfit spec
+pxlint spec
 ```
 
 저장된 시안마다 크기, 간격, 글자, 색과 레이어 ID를 적은 마크다운 파일이 생깁니다.
@@ -46,7 +46,7 @@ pxfit spec
 </aside>
 ```
 
-ID를 넣을 수 없거나 같은 요소가 반복되면 매핑 파일을 씁니다. 셀렉터는 Playwright 문법이고, `skip`에는 비교하지 않을 값과 이유를 적습니다. 매핑 파일은 `pxfit/` 밖에 두세요.
+ID를 넣을 수 없거나 같은 요소가 반복되면 매핑 파일을 씁니다. 셀렉터는 Playwright 문법이고, `skip`에는 비교하지 않을 값과 이유를 적습니다. 매핑 파일은 `pxlint/` 밖에 두세요.
 
 ```json
 {
@@ -59,7 +59,7 @@ ID를 넣을 수 없거나 같은 요소가 반복되면 매핑 파일을 씁니
 ### 4. 비교
 
 ```sh
-pxfit check http://localhost:3000 pxfit/<시안>.json --viewport 1920x1080 --map map.json
+pxlint check http://localhost:3000 pxlint/<시안>.json --viewport 1920x1080 --map map.json
 ```
 
 `--viewport`의 기본값은 시안 크기이고, `--map`은 매핑 파일을 쓸 때만 넣습니다. 다른 값이 하나라도 있으면 종료 코드 1로 끝납니다.
@@ -67,7 +67,7 @@ pxfit check http://localhost:3000 pxfit/<시안>.json --viewport 1920x1080 --map
 시안과 다른 글꼴을 일부러 쓴다면 `--font`로 알려줍니다. 여러 번 쓸 수 있습니다.
 
 ```sh
-pxfit check http://localhost:3000 pxfit/<시안>.json --font "Noto Sans KR=Pretendard"
+pxlint check http://localhost:3000 pxlint/<시안>.json --font "Noto Sans KR=Pretendard"
 ```
 
 화면이 지정한 글꼴로 그려졌는지 확인하고, 글꼴에 따라 달라지는 글자 폭은 미검사로 남깁니다.

@@ -44,7 +44,7 @@ const document = {
 
 let dir: string;
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'pxfit-'));
+  dir = await mkdtemp(join(tmpdir(), 'pxlint-'));
 });
 afterEach(async () => {
   mock.restoreAll();
