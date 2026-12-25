@@ -3,10 +3,12 @@ import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 
 export const CONFIG_PATH = 'pxlint.config.json';
+/** 받은 시안을 저장하는 폴더 */
+export const DIR = 'pxlint';
 
 export const snapshotInput = z
   .string()
-  .describe('저장된 시안 JSON의 경로. 예: pxlint/<파일>.json. 없으면 사용자가 pxlint pull로 저장해야 한다');
+  .describe('저장된 시안 JSON의 경로. 예: pxlint/<파일>.json. 없으면 design_script와 save_design으로 저장한다');
 
 /** 설정 파일의 항목 하나이자 MCP check 도구의 입력 */
 export const checkInput = z.strictObject({

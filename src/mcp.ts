@@ -6,12 +6,15 @@ import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod';
 
 import { checkFiles, type CheckResult } from './check.ts';
-import { checkInput, CONFIG_PATH, snapshotInput } from './config.ts';
+import { checkInput, CONFIG_PATH, DIR, snapshotInput } from './config.ts';
+import { parseFigmaUrl } from './figma.ts';
+import { readScript } from './figma-script.ts';
 import { listFixes } from './fixes.ts';
 import { renderSpec } from './render-spec.ts';
-import type { Snapshot } from './snapshot.ts';
+import { saveDesign, type Snapshot } from './snapshot.ts';
 
 const INSTRUCTIONS = `피그마 시안과 브라우저에 그려진 화면의 수치를 비교한다.
+피그마 링크를 받았는데 저장된 시안이 없거나 시안이 바뀌었으면 design_script와 save_design으로 저장한다. 피그마 MCP가 연결되어 있으면 토큰이 필요 없다. 연결되어 있지 않으면 사용자에게 피그마 MCP를 연결하거나 FIGMA_TOKEN으로 pxlint pull을 실행해 달라고 한다.
 1. spec으로 시안의 수치와 레이어 ID를 읽는다.
 2. 화면 요소에 data-figma-id="<레이어 ID>"를 넣는다. 시안 전체에 해당하는 요소는 꼭 연결한다.
 3. check로 비교하고 fixes를 앞에서부터 고친 뒤 다시 check한다. 글꼴이나 글자 값을 고치면 뒤의 크기와 위치도 맞을 수 있다.
@@ -21,6 +24,8 @@ hover나 focus를 넣어 검사했으면 :hover, :focus-visible 스타일을 고
 css가 "그림"이면 아이콘, 이미지, 그라데이션이 시안 그림과 다르다는 뜻이다. SVG의 모양과 색, 이미지 파일, background를 확인한다.
 실패를 없애려고 연결을 빼거나 skip, fonts를 쓰지 않는다. 시안과 일부러 다르게 만든 값이면 사용자에게 먼저 묻는다.`;
 
+const figmaUrl = z.url().describe('비교할 프레임을 선택하고 복사한 피그마 링크. node-id가 있어야 한다');
+
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
 
 export function serveMcp() {
@@ -29,6 +34,45 @@ export function serveMcp() {
 
 function createServer(): McpServer {
   const server = new McpServer({ name: 'pxlint', version }, { instructions: INSTRUCTIONS });
+
+  server.registerTool(
+    'design_script',
+    {
+      title: '시안을 읽을 코드 받기',
+      description:
+        '피그마 MCP의 use_figma로 실행할 코드를 돌려준다. 시안을 읽기만 하고 고치지 않는다. ' +
+        '피그마 토큰 없이 시안을 저장할 때 save_design보다 먼저 쓴다.',
+      inputSchema: z.object({ url: figmaUrl }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ url }) => {
+      const { fileKey, nodeId } = parseFigmaUrl(url);
+      return text(`1. 피그마 MCP의 use_figma에 fileKey ${fileKey}와 맨 아래 코드를 고치지 말고 넣어 실행한다.
+2. 피그마 MCP의 download_assets에 fileKey ${fileKey}, nodeId ${nodeId}, defaultFormat png, defaultScale 1을 넣어 export 주소를 받는다.
+3. save_design을 부른다. use_figma의 결과가 파일로 저장됐으면 그 경로를 file에, 아니면 결과 전체를 그대로 design에 넣는다. export 주소는 image_url에 넣는다.
+
+${readScript(nodeId)}`);
+    },
+  );
+
+  server.registerTool(
+    'save_design',
+    {
+      title: '읽은 시안 저장하기',
+      description: `design_script의 코드를 실행한 결과를 ${DIR} 폴더에 저장하고 파일 경로를 돌려준다. 같은 시안이 있으면 덮어쓴다.`,
+      inputSchema: z.object({
+        url: figmaUrl,
+        file: z.string().optional().describe('use_figma의 결과가 저장된 파일의 경로'),
+        design: z.string().optional().describe('use_figma의 결과 전체. 파일로 저장되지 않았을 때만 넣는다'),
+        image_url: z.url().optional().describe('download_assets가 준 export 주소. 아이콘이나 이미지가 있는 시안에 필요하다'),
+      }),
+    },
+    async ({ url, file, design, image_url }) => {
+      const output = file ? await readFile(file, 'utf8') : design;
+      if (!output) throw new Error('file이나 design 중 하나를 넣으세요');
+      return text(await saveDesign(url, output, image_url, DIR));
+    },
+  );
 
   server.registerTool(
     'spec',
