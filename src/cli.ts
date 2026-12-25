@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 
 import { checkFiles } from './check.ts';
+import { CONFIG_PATH, loadConfig } from './config.ts';
 import { serveMcp } from './mcp.ts';
 import { renderReport } from './report.ts';
 import { pull, writeSpecs } from './snapshot.ts';
@@ -15,6 +16,7 @@ const USAGE = `사용법:
     --viewport 1920x1080             브라우저 크기 (기본값: 시안 크기)
     --map <매핑.json>                 레이어 ID와 셀렉터를 짝지은 파일
     --font "시안 글꼴=화면 글꼴"         일부러 바꿔 쓰는 글꼴 (여러 번 쓸 수 있음)
+  pxlint check                       ${CONFIG_PATH}에 적은 화면을 모두 비교
   pxlint mcp                         AI가 쓰는 MCP 서버 실행 (stdio)`;
 
 const { positionals, values } = parseArgs({
@@ -34,17 +36,41 @@ if (command === 'pull' && target) {
 } else if (command === 'check' && target && snapshotPath) {
   const result = await checkFiles({
     url: target,
-    snapshotPath,
-    mapPath: values.map,
+    snapshot: snapshotPath,
+    map: values.map,
     viewport: parseViewport(values.viewport),
     fonts: parseFonts(values.font),
   });
   console.log(renderReport(result));
   if (result.counts.fail > 0) process.exitCode = 1;
+} else if (command === 'check' && !target && Object.keys(values).length === 0) {
+  if (existsSync(CONFIG_PATH)) await checkAll();
+  else fail(`${CONFIG_PATH}이 없습니다. 검사할 화면을 적거나 주소와 시안을 직접 넣어 주세요\n\n${USAGE}`);
 } else if (command === 'mcp') {
   serveMcp();
 } else {
   fail(USAGE);
+}
+
+async function checkAll() {
+  const screens = await loadConfig(CONFIG_PATH);
+  let failed = 0;
+  for (const screen of screens) {
+    const size = screen.viewport ? `, ${screen.viewport.width}x${screen.viewport.height}` : '';
+    console.log(`■ ${screen.url} (${screen.snapshot}${size})`);
+    try {
+      const result = await checkFiles(screen);
+      console.log(renderReport(result));
+      if (result.counts.fail > 0) failed++;
+    } catch (error) {
+      // 한 화면을 열지 못해도 나머지 화면의 결과는 보여준다.
+      failed++;
+      console.log(`실패: 검사하지 못함. ${error instanceof Error ? error.message : String(error)}`);
+    }
+    console.log('');
+  }
+  console.log(`전체 화면 ${screens.length}개: 통과 ${screens.length - failed}, 실패 ${failed}`);
+  if (failed > 0) process.exitCode = 1;
 }
 
 function parseViewport(value: string | undefined): { width: number; height: number } | undefined {

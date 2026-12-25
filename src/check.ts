@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { chromium, type Page } from 'playwright';
 
 import { compareSpecs, type Finding, type Status } from './compare.ts';
+import type { CheckInput } from './config.ts';
 import { hasLineHeight, isDrawn, isHugText, textRounding, toStyleSpec, type FigmaNode } from './figma.ts';
 import { measure, settle, usedFonts, type Measured, type Rect, type UsedFont } from './measure.ts';
 import type { Snapshot } from './snapshot.ts';
@@ -51,16 +52,9 @@ interface Placed {
   error: number;
 }
 
-export interface CheckFilesOptions extends Pick<CheckOptions, 'url' | 'fonts'> {
-  snapshotPath: string;
-  mapPath?: string;
-  /** 기본값은 시안 크기 */
-  viewport?: CheckOptions['viewport'];
-}
-
-export async function checkFiles({ snapshotPath, mapPath, ...options }: CheckFilesOptions): Promise<CheckResult> {
-  const { document } = JSON.parse(await readFile(snapshotPath, 'utf8')) as Snapshot;
-  const mapping = mapPath ? (JSON.parse(await readFile(mapPath, 'utf8')) as Mapping) : {};
+export async function checkFiles({ snapshot, map, ...options }: CheckInput): Promise<CheckResult> {
+  const { document } = JSON.parse(await readFile(snapshot, 'utf8')) as Snapshot;
+  const mapping = map ? (JSON.parse(await readFile(map, 'utf8')) as Mapping) : {};
   const size = options.viewport ?? document.absoluteBoundingBox;
   if (!size) throw new Error('시안 크기를 알 수 없습니다. 브라우저 크기(viewport)를 정해 주세요');
   const viewport = { width: Math.round(size.width), height: Math.round(size.height) };
