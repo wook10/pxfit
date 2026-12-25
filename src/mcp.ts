@@ -17,6 +17,7 @@ const INSTRUCTIONS = `피그마 시안과 브라우저에 그려진 화면의 �
 3. check로 비교하고 fixes를 앞에서부터 고친 뒤 다시 check한다. 글꼴이나 글자 값을 고치면 뒤의 크기와 위치도 맞을 수 있다.
 4. ${CONFIG_PATH}이 있으면 배열의 항목마다 그대로 check에 넣어 모두 확인한다. PC를 고치다 모바일이 틀어질 수 있다.
 5. status가 pass이고 unmapped가 비면 끝난 것이다. unmapped와 unchecked는 검사하지 않은 것이므로 통과했다고 말하지 않는다.
+hover나 focus를 넣어 검사했으면 :hover, :focus-visible 스타일을 고친다. border로 표시된 값은 outline으로 그린 선일 수 있다.
 실패를 없애려고 연결을 빼거나 skip, fonts를 쓰지 않는다. 시안과 일부러 다르게 만든 값이면 사용자에게 먼저 묻는다.`;
 
 export function serveMcp() {

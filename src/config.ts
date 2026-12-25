@@ -21,6 +21,8 @@ export const checkInput = z.strictObject({
     .record(z.string(), z.string())
     .optional()
     .describe('사용자가 일부러 바꿔 쓰는 글꼴. 예: {"Noto Sans KR": "Pretendard"}'),
+  hover: z.string().optional().describe('마우스를 올린 모습으로 볼 레이어 ID. 시안에 hover 모습이 그려져 있을 때 쓴다'),
+  focus: z.string().optional().describe('키보드로 선택한 모습으로 볼 레이어 ID. 시안에 focus 모습이 그려져 있을 때 쓴다'),
 });
 export type CheckInput = z.infer<typeof checkInput>;
 
