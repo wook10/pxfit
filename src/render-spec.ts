@@ -45,7 +45,7 @@ function describe(node: FigmaNode, spec: StyleSpec): string[] {
   if (typography) {
     const { fontFamily, fontSize, fontWeight, lineHeight, letterSpacing, color } = typography;
     details.push(
-      `글자: ${fontFamily} ${fontWeight}, ${num(fontSize)}px, 행간 ${num(lineHeight)}px, 자간 ${num(letterSpacing)}px`,
+      `글자: ${fontFamily} ${fontWeight}, ${num(fontSize)}px, 행간 ${lineHeight === undefined ? '자동' : `${num(lineHeight)}px`}, 자간 ${num(letterSpacing)}px`,
     );
     if (color) details.push(`글자색: ${formatColor(color)}`);
   }

@@ -5,13 +5,12 @@ import { dirname } from 'node:path';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
 
 import { checkFiles } from './check.ts';
-import { CONFIG_PATH, loadConfig, type CheckInput } from './config.ts';
+import { CONFIG_PATH, DIR, loadConfig, type CheckInput } from './config.ts';
 import { isFailed, renderHtml, type Screen } from './html-report.ts';
 import { serveMcp } from './mcp.ts';
 import { renderReport } from './report.ts';
 import { pull, writeSpecs } from './snapshot.ts';
 
-const DIR = 'pxlint';
 const USAGE = `사용법:
   pxlint pull "<피그마 링크>"          시안을 ${DIR}/에 JSON으로 저장 (FIGMA_TOKEN 환경 변수 필요)
   pxlint spec                         저장된 시안으로 수치 명세 생성

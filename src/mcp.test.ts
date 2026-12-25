@@ -75,8 +75,15 @@ describe('mcp', () => {
 
   it('spec과 check 도구를 알려주고 시안 수치를 돌려준다', async () => {
     const { tools } = await request<{ tools: { name: string }[] }>('tools/list', {});
-    assert.deepEqual(tools.map(({ name }) => name), ['spec', 'check']);
+    assert.deepEqual(tools.map(({ name }) => name), ['design_script', 'save_design', 'spec', 'check']);
     assert.match((await call('spec', { snapshot: path })).content[0]!.text, /`1:2`/);
+  });
+
+  it('시안을 읽을 코드와 다음에 할 일을 알려준다', async () => {
+    const { content } = await call('design_script', { url: 'https://www.figma.com/design/AbC1/Name?node-id=1-2' });
+    assert.match(content[0]!.text, /fileKey AbC1.*\n.*nodeId 1:2.*\n.*save_design[^]*getNodeByIdAsync\("1:2"\)/);
+    const empty = await call('save_design', { url: 'https://www.figma.com/design/AbC1/Name?node-id=1-2' });
+    assert.equal(empty.isError, true);
   });
 
   it('고칠 CSS를 셀렉터와 함께 순서대로 알려주고, 고치면 통과한다', async () => {

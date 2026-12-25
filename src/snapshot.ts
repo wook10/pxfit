@@ -1,7 +1,9 @@
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { isDrawn, isGraphic, parseFigmaUrl, type FigmaNode, type FigmaRef } from './figma.ts';
+import { isDrawn, isGraphic, parseFigmaUrl, type FigmaNode, type FigmaPaint, type FigmaRef } from './figma.ts';
+import { hashText } from './figma-script.ts';
+import { pngSize } from './pixels.ts';
 import { renderSpec } from './render-spec.ts';
 
 export interface Snapshot extends FigmaRef {
@@ -26,13 +28,60 @@ export async function pull(url: string, token: string, dir: string): Promise<str
     ? await downloadImage(`images/${fileKey}?ids=${ids}&format=png&scale=1&use_absolute_bounds=true`, nodeId, token)
     : undefined;
 
-  const snapshot: Snapshot = { fileKey, nodeId, lastModified, document };
+  return save({ fileKey, nodeId, lastModified, document }, image, dir);
+}
+
+/** readScript를 피그마에서 실행한 결과를 pull과 같은 파일로 저장한다. */
+export async function saveDesign(url: string, output: string, imageUrl: string | undefined, dir: string): Promise<string> {
+  const { fileKey, nodeId } = parseFigmaUrl(url);
+  const document = parseOutput(output);
+  if (document.id !== nodeId) throw new Error(`링크는 ${nodeId} 레이어인데 읽은 시안은 ${document.id} 레이어입니다`);
+  if (hasGraphic(document) && !imageUrl) {
+    throw new Error('아이콘이나 이미지가 있는 시안입니다. 시안 전체를 1배율 PNG로 내보낸 주소를 image_url에 넣으세요');
+  }
+  const image = imageUrl ? await downloadExport(imageUrl, document) : undefined;
+  return save({ fileKey, nodeId, lastModified: `알 수 없음(${new Date().toISOString()}에 읽음)`, document }, image, dir);
+}
+
+async function save(snapshot: Snapshot, image: Buffer | undefined, dir: string): Promise<string> {
   await mkdir(dir, { recursive: true });
   // 윈도우 파일 이름에는 콜론을 쓸 수 없다.
-  const path = join(dir, `${fileKey}_${nodeId.replace(/[:;]/g, '-')}.json`);
+  const path = join(dir, `${snapshot.fileKey}_${snapshot.nodeId.replace(/[:;]/g, '-')}.json`);
   await writeFile(path, `${JSON.stringify(snapshot, null, 2)}\n`);
   if (image) await writeFile(imagePathOf(path), image);
+  else await rm(imagePathOf(path), { force: true });
   return path;
+}
+
+type CompactNode = Omit<FigmaNode, 'fills' | 'strokes' | 'children'> & {
+  fills?: (string | FigmaPaint)[];
+  strokes?: (string | FigmaPaint)[];
+  children?: CompactNode[];
+};
+
+function parseOutput(output: string): FigmaNode {
+  let parsed = JSON.parse(output) as { hash: string; document: CompactNode } | { text: string }[];
+  // 파일로 저장된 도구 결과는 [{ type, text }] 모양일 수 있다.
+  if (Array.isArray(parsed)) parsed = JSON.parse(parsed[0]?.text ?? '') as { hash: string; document: CompactNode };
+  if (!parsed.document || hashText(JSON.stringify(parsed.document)) !== parsed.hash) {
+    throw new Error('피그마에서 읽은 결과와 내용이 다릅니다. 결과를 고치거나 줄이지 말고 그대로 넣으세요');
+  }
+  return expand(parsed.document);
+}
+
+function expand({ fills, strokes, children, ...node }: CompactNode): FigmaNode {
+  return {
+    ...node,
+    ...(fills && { fills: fills.map(expandPaint) }),
+    ...(strokes && { strokes: strokes.map(expandPaint) }),
+    ...(children && { children: children.map(expand) }),
+  };
+}
+
+function expandPaint(paint: string | FigmaPaint): FigmaPaint {
+  if (typeof paint !== 'string') return paint;
+  const channel = (start: number) => parseInt(paint.slice(start, start + 2), 16) / 255;
+  return { type: 'SOLID', blendMode: 'NORMAL', color: { r: channel(1), g: channel(3), b: channel(5), a: 1 } };
 }
 
 /** 시안 JSON과 함께 저장한 시안 그림의 경로 */
@@ -67,6 +116,21 @@ async function downloadImage(path: string, nodeId: string, token: string): Promi
   const { images } = await callApi<{ images: Record<string, string | null> }>(path, token);
   const url = images[nodeId];
   if (!url) throw new Error(`피그마가 ${nodeId} 레이어를 그림으로 만들지 못했습니다`);
+  return fetchImage(url);
+}
+
+async function downloadExport(url: string, { absoluteBoundingBox: box }: FigmaNode): Promise<Buffer> {
+  const { protocol, hostname } = new URL(url);
+  if (protocol !== 'https:' || !/(^|\.)figma\.com$/.test(hostname)) throw new Error(`피그마가 준 그림 주소가 아닙니다: ${url}`);
+  const image = await fetchImage(url);
+  const { width, height } = pngSize(image);
+  if (!box || Math.abs(width - box.width) > 1 || Math.abs(height - box.height) > 1) {
+    throw new Error(`그림 크기(${width}×${height})가 시안 크기(${box?.width}×${box?.height})와 다릅니다. 1배율 PNG인지 확인하세요`);
+  }
+  return image;
+}
+
+async function fetchImage(url: string): Promise<Buffer> {
   // 피그마 API가 아닌 저장소 주소이므로 토큰을 보내지 않는다.
   const response = await fetch(url);
   if (!response.ok) throw new Error(`시안 그림을 받지 못했습니다(${response.status})`);

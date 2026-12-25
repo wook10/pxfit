@@ -17,6 +17,8 @@ npx playwright install chromium
 
 ### 1. 시안 저장
 
+피그마가 연결된 AI와 함께 쓰면 토큰 없이 저장할 수 있습니다. [AI와 함께 쓰기](#ai와-함께-쓰기)를 보세요. 터미널에서 직접 받을 때만 토큰이 필요합니다.
+
 피그마에서 `file_content:read` 권한이 있는 토큰을 만들어 `FIGMA_TOKEN` 환경 변수에 넣고, 비교할 프레임의 링크로 실행합니다.
 
 ```sh
@@ -71,7 +73,7 @@ pxlint check http://localhost:3000 pxlint/<시안>.json --font "Noto Sans KR=Pre
 
 ### 5. PC와 모바일을 한 번에 비교
 
-시안마다 `pull`로 저장하고, 프로젝트 폴더에 `pxlint.config.json`을 만듭니다. `snapshot`은 저장된 시안이고 `viewport`, `map`, `fonts`는 필요할 때만 적습니다. 파일 경로는 명령을 실행하는 폴더가 기준입니다.
+시안마다 저장하고, 프로젝트 폴더에 `pxlint.config.json`을 만듭니다. `snapshot`은 저장된 시안이고 `viewport`, `map`, `fonts`는 필요할 때만 적습니다. 파일 경로는 명령을 실행하는 폴더가 기준입니다.
 
 ```json
 [
@@ -182,12 +184,16 @@ claude mcp add pxlint -- node node_modules/@wook10-dev/pxlint/dist/cli.js mcp
 
 다른 도구에서는 `node node_modules/@wook10-dev/pxlint/dist/cli.js mcp`를 stdio 방식의 MCP 서버로 등록합니다.
 
-시안은 먼저 `pxlint pull`로 저장해 둡니다. 그다음 개발 서버를 켜고 이렇게 요청합니다.
+피그마의 공식 MCP 서버도 같은 AI에 연결합니다. AI가 피그마에서 시안을 읽어 pxlint에 저장하므로 피그마 토큰이 필요 없습니다. 개발 서버를 켜고 이렇게 요청합니다.
 
-> pxlint로 http://localhost:3000 을 pxlint/<시안>.json과 비교하고, 통과할 때까지 고쳐줘
+> pxlint로 http://localhost:3000 을 <피그마 링크> 시안과 비교하고, 통과할 때까지 고쳐줘
+
+시안은 처음 한 번 저장하고, 피그마에서 시안이 바뀌면 다시 저장해 달라고 하세요. 이렇게 저장한 시안에서는 행간이 "자동"인 글자의 행간을 알 수 없어 미검사로 남깁니다. 피그마 MCP를 쓸 수 없으면 `pxlint pull`로 저장해 둡니다.
 
 | 도구 | 하는 일 |
 | --- | --- |
+| `design_script` | 피그마 MCP로 시안을 읽는 코드와 순서를 알려줌 |
+| `save_design` | 읽은 시안을 `pxlint/`에 저장함 |
 | `spec` | 저장된 시안의 수치와 레이어 ID를 돌려줌 |
 | `check` | 화면을 시안과 비교하고 고칠 셀렉터, CSS 속성, 시안 값과 화면 값을 돌려줌 |
 

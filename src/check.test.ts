@@ -131,6 +131,13 @@ describe('check', { concurrency: 4 }, () => {
     assert.deepEqual(paths(await run(page([column('1:5', 0)]), lines()), 'fail'), []);
     const taller = await run(page([column('1:5', 0)]), lines('padding-bottom:1px'));
     assert.deepEqual(paths(taller, 'fail'), ['1:5 box.height', '1:51 gap', '1:52 gap']);
+
+    const auto = column('1:5', 0);
+    for (const child of auto.children!) child.style = { ...child.style, lineHeightPx: undefined, lineHeightAuto: true };
+    const result = await run(page([auto]), lines());
+    assert.deepEqual(paths(result, 'fail'), []);
+    assert.ok(paths(result, 'unchecked').includes('1:50 typography.lineHeight'));
+    assert.deepEqual(paths(await run(page([auto]), lines('padding-bottom:2px')), 'fail').at(0), '1:5 box.height');
   });
 
   it('버튼 하나에 상자와 글자 레이어를 함께 연결한다', async () => {

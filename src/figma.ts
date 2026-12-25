@@ -1,6 +1,6 @@
 import { formatColor, type BorderSide, type RGBA, type Shadow, type StyleSpec } from './spec.ts';
 
-interface FigmaPaint {
+export interface FigmaPaint {
   type: string;
   visible?: boolean;
   opacity?: number;
@@ -26,6 +26,8 @@ interface FigmaTextStyle {
   fontSize?: number;
   fontWeight?: number;
   lineHeightPx?: number;
+  /** 플러그인 API로 읽은 시안에만 있다. 이때는 실제 행간을 알 수 없다. */
+  lineHeightAuto?: boolean;
   letterSpacing?: number;
   italic?: boolean;
   textCase?: string;
@@ -169,6 +171,8 @@ export function hasLineHeight(node: FigmaNode): boolean {
 export function textRounding(node: FigmaNode): number {
   if (!isDrawn(node) || !hasLineHeight(node)) return 0;
   if (node.type === 'TEXT') {
+    // 행간을 모르면 정수로 반올림할 때 생길 수 있는 가장 큰 차이로 본다.
+    if (node.style?.lineHeightAuto) return 0.5;
     const lineHeight = node.style?.lineHeightPx;
     const height = node.absoluteBoundingBox?.height;
     if (!lineHeight || !height) return 0;
@@ -223,6 +227,7 @@ const TEXT_PATHS = {
   fontSize: 'fontSize',
   fontWeight: 'fontWeight',
   lineHeightPx: 'lineHeight',
+  lineHeightAuto: 'lineHeight',
   letterSpacing: 'letterSpacing',
   italic: 'fontStyle',
   textCase: 'textCase',
@@ -245,6 +250,7 @@ function readText(node: FigmaNode, spec: StyleSpec, unsupported: Record<string, 
   if (typeof color === 'string') unsupported['typography.color'] = color;
   else spec.typography.color = color;
 
+  if (style.lineHeightAuto) unsupported['typography.lineHeight'] = '피그마의 자동 행간';
   if (style.italic) unsupported['typography.fontStyle'] = '기울임';
   if (style.textCase && style.textCase !== 'ORIGINAL') unsupported['typography.textCase'] = style.textCase;
   if (style.textDecoration && style.textDecoration !== 'NONE') {
