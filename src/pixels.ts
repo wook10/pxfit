@@ -35,9 +35,8 @@ export async function comparePixels(
   regions: Region[],
   masks: Rect[],
 ): Promise<Map<string, PixelResult> | undefined> {
-  // PNG 머리말의 폭과 높이. 피그마는 큰 그림을 줄여서 준다.
-  const width = images.design.readUInt32BE(16);
-  const height = images.design.readUInt32BE(20);
+  // 피그마는 큰 그림을 줄여서 준다.
+  const { width, height } = pngSize(images.design);
   if (Math.abs(width - size.width) > 1 || Math.abs(height - size.height) > 1) return undefined;
 
   const page = await browser.newPage();
@@ -50,6 +49,11 @@ export async function comparePixels(
   });
   await page.close();
   return new Map(results);
+}
+
+/** PNG 머리말에 적힌 크기 */
+export function pngSize(png: Buffer): { width: number; height: number } {
+  return { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
 }
 
 // 브라우저 안에서 실행되므로 이 함수 밖의 값은 쓸 수 없다.

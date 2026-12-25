@@ -25,6 +25,8 @@ export interface LayerResult {
   findings: Finding[];
   /** 위치를 잰 기준 */
   origin?: string;
+  /** 시안 그림과 화면 그림에서 차지한 자리. 요소 하나와 연결됐을 때만 있다. */
+  boxes?: { design: Rect; rendered: Rect };
 }
 
 export interface CheckResult {
@@ -34,6 +36,8 @@ export interface CheckResult {
   unmapped: { id: string; name: string }[];
   /** 연결되지 않은 도형과, 칠이 없는 묶음의 수 */
   unmappedOther: number;
+  /** 화면을 찍은 PNG와 저장된 시안 PNG */
+  images: { rendered: Buffer; design: Buffer | undefined };
 }
 
 export interface CheckOptions {
@@ -104,16 +108,16 @@ export async function check(options: CheckOptions): Promise<CheckResult> {
       await settle(page);
     }
     const matches = await measureNodes(page, cdp, nodes, mapping);
+    const rendered = await page.screenshot({ fullPage: true, animations: 'disabled' });
     const regions = pixelRegions(document, matches);
     let pixels: PixelFindings = new Map(regions.map(({ id }) => [id, '시안 그림이 없음. pull을 다시 실행해야 함']));
     if (image && regions.length > 0) {
-      const rendered = await page.screenshot({ fullPage: true, animations: 'disabled' });
       const masks = nodes.filter(({ type }) => type === 'TEXT').flatMap((node) => designRect(node, document) ?? []);
       const size = document.absoluteBoundingBox!;
       const results = await comparePixels(browser, { design: image, rendered }, size, regions, masks);
       pixels = results ?? new Map(regions.map(({ id }) => [id, '시안 그림의 크기가 시안과 다름']));
     }
-    return compareTree(document, mapping, fonts, matches, pixels);
+    return { ...compareTree(document, mapping, fonts, matches, pixels), images: { rendered, design: image } };
   } finally {
     await browser.close();
   }
@@ -208,14 +212,14 @@ function compareTree(
   substitutes: Record<string, string>,
   matches: Map<string, Match>,
   pixels: PixelFindings,
-): CheckResult {
+): Omit<CheckResult, 'images'> {
   const rootCount = matches.get(root.id)?.elements.length ?? 0;
   if (rootCount !== 1) {
     throw new Error(
       `시안 전체(${root.name}, ${root.id})를 화면 요소 하나와 연결해야 위치를 잴 수 있습니다(지금 ${rootCount}개 연결됨)`,
     );
   }
-  const result: CheckResult = { counts: { pass: 0, fail: 0, unchecked: 0 }, layers: [], unmapped: [], unmappedOther: 0 };
+  const result: Omit<CheckResult, 'images'> = { counts: { pass: 0, fail: 0, unchecked: 0 }, layers: [], unmapped: [], unmappedOther: 0 };
 
   const visit = (
     node: FigmaNode,
@@ -260,7 +264,9 @@ function compareTree(
       if (pixelResult !== undefined) {
         findings.push(skip?.pixels ? { path: 'pixels', status: 'unchecked', reason: skip.pixels } : pixelFinding(pixelResult));
       }
-      result.layers.push({ ...layer, findings, origin });
+      const boxOnImage = designRect(node, root);
+      const boxes = boxOnImage && { design: boxOnImage, rendered: element.box };
+      result.layers.push({ ...layer, findings, origin, boxes });
     } else if (elements.length > 1 || mapped) {
       const reason =
         elements.length > 1
