@@ -1,8 +1,11 @@
 {
-  "name": "pxlint",
+  "name": "@wook10-dev/pxlint",
   "version": "0.1.0",
   "description": "피그마 시안의 값과 브라우저에 그려진 값을 요소별로 비교하는 명령줄 도구",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/wook10/pxlint.git"
