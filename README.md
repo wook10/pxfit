@@ -72,6 +72,25 @@ pxlint check http://localhost:3000 pxlint/<시안>.json --font "Noto Sans KR=Pre
 
 화면이 지정한 글꼴로 그려졌는지 확인하고, 글꼴에 따라 달라지는 글자 폭은 미검사로 남깁니다.
 
+## AI와 함께 쓰기
+
+MCP 서버를 연결하면 AI가 시안 수치를 읽고, 화면을 검사해 고칠 값의 목록을 받고, 고친 뒤 다시 검사할 수 있습니다. Claude Code라면 화면을 만드는 프로젝트 폴더에서 한 번 실행합니다.
+
+```sh
+claude mcp add pxlint -- node <pxlint를 받은 폴더>/src/cli.ts mcp
+```
+
+다른 도구에서는 `node <pxlint를 받은 폴더>/src/cli.ts mcp`를 stdio 방식의 MCP 서버로 등록합니다.
+
+시안은 먼저 `pxlint pull`로 저장해 둡니다. 그다음 개발 서버를 켜고 이렇게 요청합니다.
+
+> pxlint로 http://localhost:3000 을 pxlint/<시안>.json과 비교하고, 통과할 때까지 고쳐줘
+
+| 도구 | 하는 일 |
+| --- | --- |
+| `spec` | 저장된 시안의 수치와 레이어 ID를 돌려줌 |
+| `check` | 화면을 시안과 비교하고 고칠 셀렉터, CSS 속성, 시안 값과 화면 값을 돌려줌 |
+
 ## 결과 읽기
 
 | 표시 | 뜻 |
