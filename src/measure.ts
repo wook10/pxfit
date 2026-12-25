@@ -1,0 +1,211 @@
+import type { CDPSession, Page } from 'playwright';
+
+import type { BorderSide, RGBA, Shadow } from './spec.ts';
+
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** 화면에서 잰 요소 하나. 위치는 페이지 왼쪽 위에서 잰다. */
+export interface Measured {
+  box: Rect;
+  /** 글자가 실제로 차지한 영역. 높이는 행간까지 넣는다. */
+  text?: Rect;
+  /** text의 세로 위치가 틀릴 수 있는 px. 크롬은 글자 사각형을 정수 위치에 맞춘다. */
+  textError: number;
+  /** 조상까지 곱한 값 */
+  opacity: number;
+  /** 모서리마다 [가로, 세로] 반지름 */
+  radius: [number, number][];
+  background?: RGBA;
+  hasBackgroundImage: boolean;
+  border: { top?: BorderSide; right?: BorderSide; bottom?: BorderSide; left?: BorderSide };
+  borderStyles: string[];
+  shadow: Shadow[];
+  fontFamily: string;
+  fontSize: number;
+  fontWeight: number;
+  lineHeight?: number;
+  letterSpacing: number;
+  color: RGBA;
+  /** data-figma-id에 레이어를 여러 개 적었는지 */
+  isShared: boolean;
+}
+
+export interface UsedFont {
+  familyName: string;
+  isCustomFont: boolean;
+}
+
+/** 페이지가 다 그려지고 움직임이 끝날 때까지 기다린다. */
+export async function settle(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const QUIET_MS = 500;
+    const DEADLINE_MS = 10_000;
+    await new Promise<void>((resolve) => {
+      let quiet = setTimeout(finish, QUIET_MS);
+      const deadline = setTimeout(finish, DEADLINE_MS);
+      const observer = new MutationObserver(() => {
+        clearTimeout(quiet);
+        quiet = setTimeout(finish, QUIET_MS);
+      });
+      observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+      function finish() {
+        observer.disconnect();
+        clearTimeout(quiet);
+        clearTimeout(deadline);
+        resolve();
+      }
+    });
+    await document.fonts.ready;
+    for (const animation of document.getAnimations()) {
+      if (animation.effect?.getComputedTiming().endTime === Infinity) animation.cancel();
+      else animation.finish();
+    }
+  });
+}
+
+/** 셀렉터에 맞는 요소를 모두 잰다. */
+export function measure(page: Page, selector: string): Promise<Measured[]> {
+  return page.locator(selector).evaluateAll(measureInPage);
+}
+
+/** 요소의 글자를 그리는 데 실제로 쓰인 글꼴. CSS에 적힌 이름이 아니라 대체 글꼴까지 드러난다. */
+export async function usedFonts(page: Page, cdp: CDPSession, selector: string): Promise<UsedFont[]> {
+  await page.locator(selector).evaluate((element) => Object.assign(globalThis, { __pxfitElement: element }));
+  const { result } = await cdp.send('Runtime.evaluate', { expression: 'globalThis.__pxfitElement' });
+  if (!result.objectId) throw new Error(`요소를 찾을 수 없습니다: ${selector}`);
+  const { nodeId } = await cdp.send('DOM.requestNode', { objectId: result.objectId });
+  const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId });
+  return fonts;
+}
+
+// 브라우저 안에서 실행되므로 이 함수 밖의 값은 쓸 수 없다.
+function measureInPage(elements: Element[]): Measured[] {
+  const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+
+  const toColor = (css: string): RGBA => {
+    const rgb = /^rgba?\(([\d.]+), ([\d.]+), ([\d.]+)(?:, ([\d.]+))?\)$/.exec(css);
+    if (rgb) return { r: Number(rgb[1]), g: Number(rgb[2]), b: Number(rgb[3]), a: Number(rgb[4] ?? 1) };
+    // oklch() 같은 색은 캔버스로 바꾼다. 반투명하게 칠하면 색이 뭉개지므로 투명도는 따로 읽는다.
+    const alpha = / \/ ([\d.]+)\)$/.exec(css);
+    context.fillStyle = css.replace(/ \/ [\d.]+\)$/, ')');
+    context.fillRect(0, 0, 1, 1);
+    const [r = 0, g = 0, b = 0] = context.getImageData(0, 0, 1, 1).data;
+    return { r, g, b, a: Number(alpha?.[1] ?? 1) };
+  };
+
+  const toRect = (left: number, top: number, right: number, bottom: number): Rect => ({
+    x: left + scrollX,
+    y: top + scrollY,
+    width: right - left,
+    height: bottom - top,
+  });
+
+  const measureText = (element: Element, lineHeight: number | undefined, letterSpacing: number): Rect | undefined => {
+    const rects: DOMRect[] = [];
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      if (!walker.currentNode.textContent?.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(walker.currentNode);
+      rects.push(...[...range.getClientRects()].filter(({ width }) => width > 0));
+    }
+    const [first] = rects;
+    if (!first) return undefined;
+    // 글자 사각형에는 행간이 빠져 있어 위아래로 반씩 더한다.
+    const leading = lineHeight === undefined ? 0 : (lineHeight - first.height) / 2;
+    return toRect(
+      Math.min(...rects.map(({ left }) => left)),
+      Math.min(...rects.map(({ top }) => top)) - leading,
+      // CSS 자간은 마지막 글자 뒤에도 붙지만 피그마 글자 폭에는 없다.
+      Math.max(...rects.map(({ right }) => right)) - letterSpacing,
+      Math.max(...rects.map(({ bottom }) => bottom)) + leading,
+    );
+  };
+
+  /** 요소의 글자 줄만 담은 상자의 세로 범위. 다른 것도 담겨 있으면 undefined다. */
+  const lineBox = (element: Element, text: Rect): Pick<Rect, 'y' | 'height'> | undefined => {
+    let block = element;
+    while (getComputedStyle(block).display === 'inline' && block.parentElement) block = block.parentElement;
+    const style = getComputedStyle(block);
+    const rect = block.getBoundingClientRect();
+    const inset = (side: 'top' | 'bottom') =>
+      parseFloat(style.getPropertyValue(`padding-${side}`)) + parseFloat(style.getPropertyValue(`border-${side}-width`));
+    const y = rect.top + scrollY + inset('top');
+    const height = rect.height - inset('top') - inset('bottom');
+    return Math.abs(y - text.y) <= 1 && Math.abs(height - text.height) <= 1 ? { y, height } : undefined;
+  };
+
+  const toShadows = (css: string): Shadow[] =>
+    css === 'none'
+      ? []
+      : css
+          .split(/,\s*(?![^(]*\))/)
+          .map((part) => {
+            const color = /^[a-z-]+\([^)]*\)/.exec(part)?.[0] ?? '';
+            const [x = 0, y = 0, blur = 0, spread = 0] = part.slice(color.length).match(/-?[\d.]+(?=px)/g)?.map(Number) ?? [];
+            return { x, y, blur, spread, color: toColor(color), inset: part.endsWith('inset') };
+          })
+          .filter(({ color }) => color.a > 0);
+
+  return elements.map((element) => {
+    const style = getComputedStyle(element);
+    const rect = element.getBoundingClientRect();
+    const box = toRect(rect.left, rect.top, rect.right, rect.bottom);
+
+    let opacity = style.visibility === 'visible' ? 1 : 0;
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      opacity *= Number(getComputedStyle(node).opacity);
+    }
+
+    const border: Measured['border'] = {};
+    const borderStyles: string[] = [];
+    for (const side of ['top', 'right', 'bottom', 'left'] as const) {
+      const width = parseFloat(style.getPropertyValue(`border-${side}-width`));
+      const color = toColor(style.getPropertyValue(`border-${side}-color`));
+      if (width === 0 || color.a === 0) continue;
+      border[side] = { width, color };
+      borderStyles.push(style.getPropertyValue(`border-${side}-style`));
+    }
+
+    const toRadius = (css: string): [number, number] => {
+      const [horizontal = '0', vertical = horizontal] = css.split(' ');
+      const px = (value: string, size: number) => (value.endsWith('%') ? (parseFloat(value) / 100) * size : parseFloat(value));
+      return [px(horizontal, box.width), px(vertical, box.height)];
+    };
+
+    const background = toColor(style.backgroundColor);
+    const lineHeight = style.lineHeight === 'normal' ? undefined : parseFloat(style.lineHeight);
+    const letterSpacing = style.letterSpacing === 'normal' ? 0 : parseFloat(style.letterSpacing);
+    const text = measureText(element, lineHeight, letterSpacing);
+    const line = text && lineBox(element, text);
+    return {
+      box,
+      text: text && { ...text, ...line },
+      textError: text && !line ? 0.5 : 0,
+      opacity,
+      radius: [
+        style.borderTopLeftRadius,
+        style.borderTopRightRadius,
+        style.borderBottomRightRadius,
+        style.borderBottomLeftRadius,
+      ].map(toRadius),
+      background: background.a > 0 ? background : undefined,
+      hasBackgroundImage: style.backgroundImage !== 'none',
+      border,
+      borderStyles,
+      shadow: toShadows(style.boxShadow),
+      fontFamily: style.fontFamily,
+      fontSize: parseFloat(style.fontSize),
+      fontWeight: Number(style.fontWeight),
+      lineHeight,
+      letterSpacing,
+      color: toColor(style.color),
+      isShared: /\S\s+\S/.test(element.getAttribute('data-figma-id') ?? ''),
+    };
+  });
+}

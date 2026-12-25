@@ -58,6 +58,7 @@ export interface FigmaNode {
   effects?: FigmaEffect[];
   layoutMode?: 'NONE' | 'HORIZONTAL' | 'VERTICAL' | 'GRID';
   layoutWrap?: 'NO_WRAP' | 'WRAP';
+  layoutPositioning?: 'AUTO' | 'ABSOLUTE';
   layoutSizingHorizontal?: Sizing;
   layoutSizingVertical?: Sizing;
   primaryAxisAlignItems?: string;
@@ -133,8 +134,41 @@ export function toStyleSpec(node: FigmaNode, frame: FigmaNode): StyleSpec {
     for (const path of ['radius', 'fill', 'border']) unsupported[path] = reason;
   }
 
+  if (isCssBox && node.layoutSizingHorizontal === 'HUG' && containsHugText(node)) spec.hugsText = true;
+
   readEffects(node, isCssBox, spec, unsupported);
   return spec;
+}
+
+function isHugText({ type, style, layoutSizingHorizontal }: FigmaNode): boolean {
+  return type === 'TEXT' && (layoutSizingHorizontal === 'HUG' || style?.textAutoResize === 'WIDTH_AND_HEIGHT');
+}
+
+function containsHugText(node: FigmaNode): boolean {
+  return (node.children ?? []).some((child) => isDrawn(child) && (isHugText(child) || containsHugText(child)));
+}
+
+/** 글자 상자의 높이가 글자 줄 수로 정해지는지 */
+export function hasLineHeight(node: FigmaNode): boolean {
+  const { layoutSizingVertical, style } = node;
+  return layoutSizingVertical === 'HUG' || ['WIDTH_AND_HEIGHT', 'HEIGHT'].includes(style?.textAutoResize ?? '');
+}
+
+/**
+ * 피그마는 글자 상자 높이를 정수로 반올림하고 CSS는 하지 않는다(행간 20.4px → 20px).
+ * 이 차이가 글자를 담은 상자의 높이에 얼마나 쌓이는지 px로 구한다.
+ */
+export function textRounding(node: FigmaNode): number {
+  if (!isDrawn(node) || !hasLineHeight(node)) return 0;
+  if (node.type === 'TEXT') {
+    const lineHeight = node.style?.lineHeightPx;
+    const height = node.absoluteBoundingBox?.height;
+    if (!lineHeight || !height) return 0;
+    return Math.abs(height - Math.max(1, Math.round(height / lineHeight)) * lineHeight);
+  }
+  const inFlow = (node.children ?? []).filter((child) => child.layoutPositioning !== 'ABSOLUTE').map(textRounding);
+  if (node.layoutMode === 'VERTICAL') return inFlow.reduce((sum, value) => sum + value, 0);
+  return node.layoutMode === 'HORIZONTAL' ? Math.max(0, ...inFlow) : 0;
 }
 
 function strokeWidths(node: FigmaNode): Record<Side, number> | undefined {
@@ -190,7 +224,7 @@ const TEXT_PATHS = {
 
 function readText(node: FigmaNode, spec: StyleSpec, unsupported: Record<string, string>) {
   const style = node.style ?? {};
-  spec.hugsText = node.layoutSizingHorizontal === 'HUG' || style.textAutoResize === 'WIDTH_AND_HEIGHT';
+  spec.hugsText = isHugText(node);
   spec.typography = {
     fontFamily: style.fontFamily,
     fontSize: style.fontSize,

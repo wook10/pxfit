@@ -46,7 +46,7 @@ export function compareSpecs(
   const findings: Finding[] = unsupported.map(([path, reason]) => ({ path, status: 'unchecked', reason }));
   for (const path of new Set([...designLeaves.keys(), ...renderedLeaves.keys()])) {
     if (unsupported.some(([parent]) => path === parent || path.startsWith(`${parent}.`))) continue;
-    const limit = limitFor(path, design.hugsText ?? false, limits);
+    const limit = limitFor(path, design.hugsText ?? false, limits) + (design.slack?.[path] ?? 0);
     findings.push({ path, ...compareLeaf(path, designLeaves.get(path), renderedLeaves.get(path), limit) });
   }
 
