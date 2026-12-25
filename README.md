@@ -4,17 +4,14 @@
 
 ## 설치
 
-Node.js 22.18 이상이 필요합니다. 아직 npm에 배포하지 않아 레포를 받아서 씁니다.
+Node.js 22.18 이상이 필요합니다. 화면을 만드는 프로젝트에 설치합니다.
 
 ```sh
-git clone https://github.com/wook10/pxlint.git
-cd pxlint
-npm install
+npm install --save-dev pxlint
 npx playwright install chromium
-npm link
 ```
 
-`npm link`를 하면 다른 폴더에서도 `pxlint` 명령을 쓸 수 있습니다.
+아래 예시의 `pxlint`는 `npx pxlint`로 실행합니다.
 
 ## 사용법
 
@@ -161,19 +158,14 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - name: pxlint 설치
-        run: |
-          git clone --depth 1 https://github.com/wook10/pxlint.git "$RUNNER_TEMP/pxlint"
-          cd "$RUNNER_TEMP/pxlint"
-          npm ci
-          npx playwright install --with-deps chromium
       - run: npm ci
+      - run: npx playwright install --with-deps chromium
       - run: npm run build
       - name: 화면을 띄우고 비교
         run: |
           npm start &
           curl --silent --fail --output /dev/null --retry 30 --retry-delay 1 --retry-connrefused http://localhost:3000
-          node "$RUNNER_TEMP/pxlint/src/cli.ts" check
+          npx pxlint check
 ```
 
 빌드와 실행 명령, 주소는 프로젝트에 맞게 바꿉니다. 피그마가 바뀌면 `pull`로 다시 받아 시안 레포에 올립니다.
@@ -185,10 +177,10 @@ jobs:
 MCP 서버를 연결하면 AI가 시안 수치를 읽고, 화면을 검사해 고칠 값의 목록을 받고, 고친 뒤 다시 검사할 수 있습니다. Claude Code라면 화면을 만드는 프로젝트 폴더에서 한 번 실행합니다.
 
 ```sh
-claude mcp add pxlint -- node <pxlint를 받은 폴더>/src/cli.ts mcp
+claude mcp add pxlint -- node node_modules/pxlint/dist/cli.js mcp
 ```
 
-다른 도구에서는 `node <pxlint를 받은 폴더>/src/cli.ts mcp`를 stdio 방식의 MCP 서버로 등록합니다.
+다른 도구에서는 `node node_modules/pxlint/dist/cli.js mcp`를 stdio 방식의 MCP 서버로 등록합니다.
 
 시안은 먼저 `pxlint pull`로 저장해 둡니다. 그다음 개발 서버를 켜고 이렇게 요청합니다.
 
@@ -219,6 +211,7 @@ claude mcp add pxlint -- node <pxlint를 받은 폴더>/src/cli.ts mcp
 ## 개발
 
 ```sh
+npm install
 npm run typecheck
 npm test
 ```

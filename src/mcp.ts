@@ -1,10 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 
 import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod';
 
-import packageJson from '../package.json' with { type: 'json' };
 import { checkFiles, type CheckResult } from './check.ts';
 import { checkInput, CONFIG_PATH, snapshotInput } from './config.ts';
 import { listFixes } from './fixes.ts';
@@ -21,12 +21,14 @@ hover나 focus를 넣어 검사했으면 :hover, :focus-visible 스타일을 고
 css가 "그림"이면 아이콘, 이미지, 그라데이션이 시안 그림과 다르다는 뜻이다. SVG의 모양과 색, 이미지 파일, background를 확인한다.
 실패를 없애려고 연결을 빼거나 skip, fonts를 쓰지 않는다. 시안과 일부러 다르게 만든 값이면 사용자에게 먼저 묻는다.`;
 
+const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+
 export function serveMcp() {
   serveStdio(createServer);
 }
 
 function createServer(): McpServer {
-  const server = new McpServer({ name: 'pxlint', version: packageJson.version }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: 'pxlint', version }, { instructions: INSTRUCTIONS });
 
   server.registerTool(
     'spec',

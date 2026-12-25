@@ -1,13 +1,26 @@
 {
   "name": "pxlint",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
+  "description": "피그마 시안의 값과 브라우저에 그려진 값을 요소별로 비교하는 명령줄 도구",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wook10/pxlint.git"
+  },
   "type": "module",
-  "bin": "src/cli.ts",
+  "bin": {
+    "pxlint": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "THIRD_PARTY_NOTICES"
+  ],
   "engines": {
     "node": ">=22.18"
   },
   "scripts": {
+    "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
     "test": "node --test \"src/**/*.test.ts\"",
     "typecheck": "tsc"
   },
