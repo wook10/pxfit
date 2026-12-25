@@ -72,6 +72,27 @@ pxlint check http://localhost:3000 pxlint/<시안>.json --font "Noto Sans KR=Pre
 
 화면이 지정한 글꼴로 그려졌는지 확인하고, 글꼴에 따라 달라지는 글자 폭은 미검사로 남깁니다.
 
+### 5. PC와 모바일을 한 번에 비교
+
+시안마다 `pull`로 저장하고, 프로젝트 폴더에 `pxlint.config.json`을 만듭니다. `snapshot`은 저장된 시안이고 `viewport`, `map`, `fonts`는 필요할 때만 적습니다. 파일 경로는 명령을 실행하는 폴더가 기준입니다.
+
+```json
+[
+  { "url": "http://localhost:3000", "snapshot": "pxlint/<PC 시안>.json", "viewport": { "width": 1920, "height": 1080 } },
+  { "url": "http://localhost:3000", "snapshot": "pxlint/<모바일 시안>.json", "fonts": { "Noto Sans KR": "Pretendard" } }
+]
+```
+
+```sh
+pxlint check
+```
+
+같은 요소를 두 시안에서 함께 쓰면 ID를 띄어쓰기로 적습니다. 화면이 하나라도 실패하면 종료 코드 1로 끝납니다.
+
+```html
+<header data-figma-id="1:2 5:6">
+```
+
 ## AI와 함께 쓰기
 
 MCP 서버를 연결하면 AI가 시안 수치를 읽고, 화면을 검사해 고칠 값의 목록을 받고, 고친 뒤 다시 검사할 수 있습니다. Claude Code라면 화면을 만드는 프로젝트 폴더에서 한 번 실행합니다.
