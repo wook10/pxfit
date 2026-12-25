@@ -71,3 +71,8 @@ export function flattenSpec({ hugsText, unsupported, ...styles }: StyleSpec): Ma
   walk(styles, '');
   return leaves;
 }
+
+export function formatColor({ r, g, b, a }: RGBA): string {
+  if (a < 1) return `rgba(${r}, ${g}, ${b}, ${Math.round(a * 1000) / 1000})`;
+  return `#${[r, g, b].map((channel) => channel.toString(16).padStart(2, '0')).join('')}`;
+}
