@@ -380,6 +380,25 @@ describe('check', { concurrency: 4 }, () => {
     }
   });
 
+  it('배경이 없는 페이지에서는 브라우저의 흰 바탕이나 body의 배경이 비친다', async () => {
+    const design = page([]);
+    const url = (style: string) => `data:text/html,${encodeURIComponent(`<!doctype html><style>*{margin:0}html{width:400px;height:300px}${style}</style><main data-figma-id="1:1" style="height:300px"></main>`)}`;
+    const failures = async (style: string, mapping: Mapping = {}) => paths(await check({ url: url(style), document: design, viewport, mapping }), 'fail');
+    assert.deepEqual(await failures(''), []);
+    assert.deepEqual(await failures('body{background:#eee}'), ['1:1 fill.background']);
+    assert.deepEqual(await failures('body{background:#eee}', { '1:1': 'html' }), ['1:1 fill.background']);
+    assert.deepEqual(await failures(':root{color-scheme:dark}'), ['1:1 fill.background']);
+  });
+
+  it('안쪽을 잘라내지 않는 투명한 상자의 모서리는 비교하지 않는다', async () => {
+    const photo = { ...box('1:3', 10, { fills: [solid(255, 0, 0)] }), ...rect(40, 10, 20, 20) };
+    const design = page([box('1:2', 0, { cornerRadius: 8, clipsContent: false, children: [photo] })]);
+    const html = (style: string) => `<div data-figma-id="1:2" style="width:100px;height:40px;${style}">
+      <div data-figma-id="1:3" style="position:relative;top:10px;left:40px;width:20px;height:20px;background:red"></div></div>`;
+    assert.deepEqual(paths(await run(design, html('')), 'fail'), []);
+    assert.equal(paths(await run(design, html('overflow:hidden')), 'fail').length, 4);
+  });
+
   it('배치용 상자의 여백이 시안과 다른 요소에 있어도 내용이 놓일 자리가 같으면 통과한다', async () => {
     const html = (style: string) => `<div data-figma-id="1:2" style="margin-left:34px;width:132px;height:40px;padding:0 16px;${style}">
       <div data-figma-id="1:3" style="height:40px;background:red"></div></div>`;
@@ -407,6 +426,24 @@ describe('check', { concurrency: 4 }, () => {
     assert.ok(paths(shadowed, 'fail').some((path) => path.startsWith('1:2 shadow')));
   });
 
+  it('아이콘을 담은 상자의 모서리와 테두리는 그림 비교를 통과해도 수치로 잡는다', async () => {
+    const icon = { ...box('1:3', 0, { type: 'VECTOR', fills: [solid(255, 255, 255)] }), ...rect(15, 15, 10, 10) };
+    const holder = (width: number, height: number, fills: FigmaNode['fills'], shape = icon) =>
+      page([{ ...box('1:2', 0, { fills, children: [shape] }), ...rect(0, 0, width, height) }]);
+    const html = (width: number, height: number, style: string) => `<div data-figma-id="1:2" style="position:relative;width:${width}px;height:${height}px;${style}">
+      <i style="position:absolute;left:15px;top:15px;width:10px;height:10px;background:#fff"></i></div>`;
+    const failures = async (design: FigmaNode, width: number, height: number, style: string, change: string) =>
+      paths(await run(design, html(width, height, style + change), {}, {}, { image: await draw(html(width, height, style)) }), 'fail');
+
+    const blue = holder(40, 40, [solid(0, 0, 255)]);
+    assert.equal((await failures(blue, 40, 40, 'background:#00f', ';border-radius:4px')).filter((path) => path.includes('radius')).length, 4);
+    const line = ['1:2 border.bottom.width', '1:2 border.bottom.color'];
+    const small = await failures(holder(40, 40, []), 40, 40, '', 'border-bottom:1px solid #eee');
+    assert.deepEqual(small.filter((path) => path.includes('border')), line);
+    const wide = holder(300, 200, [], { ...icon, fills: [], strokes: [solid(255, 255, 255)], strokeWeight: 1, ...rect(0, 0, 300, 200) });
+    assert.deepEqual(await failures(wide, 300, 200, '', 'border-bottom:1px solid red'), line);
+  });
+
   it('글자와 아이콘이 한 버튼에 있으면 글자 폭은 글자로 재고, 넓은 글자 칸이면 시작 위치로 잰다', async () => {
     const icon = (x: number) => ({ ...box('1:4', 10, { fills: [solid(255, 0, 0)] }), ...rect(x, 10, 20, 20) });
     const label = (width: number): FigmaNode => ({ ...text('1:3', 10, 10), ...rect(10, 10, width, 20), layoutSizingHorizontal: 'FILL', style: { ...text('', 0, 0).style, textAutoResize: 'HEIGHT' } });
@@ -418,6 +455,8 @@ describe('check', { concurrency: 4 }, () => {
     const hugging = button(snug, 10 + snug + 8);
     assert.deepEqual(paths(await run(hugging, html('gap:8px')), 'fail'), []);
     assert.deepEqual(paths(await run(hugging, html('gap:12px')), 'fail'), ['1:4 gap']);
+    const shifted = await run(hugging, html('gap:8px;padding:0 11.5px'));
+    assert.deepEqual(paths(shifted, 'fail'), ['1:3 box.x']);
     const wide = button(152, 170);
     assert.deepEqual(paths(await run(wide, html('justify-content:space-between')), 'fail'), []);
     assert.deepEqual(paths(await run(wide, html('gap:8px')), 'fail'), ['1:4 gap']);
@@ -439,6 +478,22 @@ describe('check', { concurrency: 4 }, () => {
     }
   });
 
+  it('말줄임되거나 글자만큼만 넓은 요소도 글자가 놓인 위치로 비교한다', async () => {
+    const centered = (width: number): FigmaNode => ({
+      ...text('1:2', 0, 0),
+      ...rect(0, 0, width, 20),
+      layoutSizingHorizontal: 'FIXED',
+      style: { ...text('', 0, 0).style, textAlignHorizontal: 'CENTER', textAutoResize: 'HEIGHT' },
+    });
+    const clipped = (style: string) => `<p data-figma-id="1:2" style="width:20px;text-align:center;white-space:nowrap;${style}">Save</p>`;
+    assert.deepEqual(paths(await run(page([centered(20)]), clipped('overflow:hidden;text-overflow:ellipsis')), 'fail'), []);
+    assert.deepEqual(paths(await run(page([centered(20)]), clipped('')), 'fail'), ['1:2 box.x']);
+
+    const shrunk = (justify: string) => `<div style="display:flex;width:200px;justify-content:${justify}"><p data-figma-id="1:2">Save</p></div>`;
+    assert.deepEqual(paths(await run(page([centered(200)]), shrunk('center')), 'fail'), []);
+    assert.deepEqual(paths(await run(page([centered(200)]), shrunk('start')), 'fail'), ['1:2 box.x']);
+  });
+
   it('폭이 올림된 글자 뒤에서는 1px까지 허용하고 넘으면 잡는다', async () => {
     const title = { ...box('1:4', 0, { fills: [solid(255, 0, 0)] }), ...rect(50, 0, 60, 20) };
     const holder = { ...box('1:3', 0, { children: [title] }), ...rect(50, 0, 60, 20) };
@@ -448,6 +503,9 @@ describe('check', { concurrency: 4 }, () => {
     assert.deepEqual(paths(await run(row(text('1:9', 0, 0)), html(49.1)), 'fail'), []);
     assert.deepEqual(paths(await run(row(text('1:9', 0, 0)), html(48.9)), 'fail'), ['1:4 box.x']);
     assert.deepEqual(paths(await run(row(box('1:9', 0)), html(49.1)), 'fail'), ['1:4 box.x']);
+    const pinned = row(text('1:9', 0, 0));
+    pinned.children![0]!.primaryAxisAlignItems = 'SPACE_BETWEEN';
+    assert.deepEqual(paths(await run(pinned, html(49.1)), 'fail'), ['1:4 box.x']);
   });
 
   it('글자 안에 따로 연결한 글자가 있으면 빼고 재고, 연결하지 않았으면 함께 잰다', async () => {

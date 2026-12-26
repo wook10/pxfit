@@ -27,9 +27,11 @@ export interface Measured {
   /** 모서리마다 [가로, 세로] 반지름 */
   radius: [number, number][];
   background?: RGBA;
-  /** 요소 뒤로 비치는 조상의 불투명한 배경색 */
+  /** 요소 뒤로 비치는 불투명한 배경색 */
   backdrop?: RGBA;
   hasBackgroundImage: boolean;
+  /** 상자 밖으로 나간 내용을 잘라내는지 */
+  clips: boolean;
   padding: { top: number; right: number; bottom: number; left: number };
   border: { top?: BorderSide; right?: BorderSide; bottom?: BorderSide; left?: BorderSide };
   borderStyles: string[];
@@ -225,16 +227,18 @@ function measureInPage(elements: Element[]): Measured[] {
 
   const backdropOf = (element: Element): RGBA | undefined => {
     const rect = element.getBoundingClientRect();
-    for (let node = element.parentElement; node; node = node.parentElement) {
+    const isCanvas = (node: Element) => node === document.documentElement || node === document.body;
+    // html이 투명하면 body의 배경이 화면 전체에 깔린다.
+    for (let node = element === document.documentElement ? document.body : element.parentElement; node; node = node.parentElement) {
       const { backgroundColor, backgroundImage } = getComputedStyle(node);
       if (backgroundImage !== 'none') return undefined;
       const color = toColor(backgroundColor);
       if (color.a === 0) continue;
       const { left, top, right, bottom } = node.getBoundingClientRect();
-      const isBehind = left <= rect.left && top <= rect.top && right >= rect.right && bottom >= rect.bottom;
+      const isBehind = isCanvas(node) || (left <= rect.left && top <= rect.top && right >= rect.right && bottom >= rect.bottom);
       return color.a === 1 && isBehind ? color : undefined;
     }
-    return undefined;
+    return getComputedStyle(document.documentElement).colorScheme.includes('dark') ? undefined : { r: 255, g: 255, b: 255, a: 1 };
   };
 
   const toShadows = (css: string): Shadow[] =>
@@ -306,6 +310,7 @@ function measureInPage(elements: Element[]): Measured[] {
       background: background.a > 0 ? background : undefined,
       backdrop: backdropOf(element),
       hasBackgroundImage: style.backgroundImage !== 'none',
+      clips: style.overflowX !== 'visible',
       padding: {
         top: parseFloat(style.paddingTop),
         right: parseFloat(style.paddingRight),
