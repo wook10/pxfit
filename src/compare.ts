@@ -101,7 +101,7 @@ function passIf(matches: boolean): Status {
   return matches ? 'pass' : 'fail';
 }
 
-function isSameColor(a: RGBA, b: RGBA): boolean {
+export function isSameColor(a: RGBA, b: RGBA): boolean {
   return (
     Math.abs(a.r - b.r) <= CHANNEL_ROUNDING &&
     Math.abs(a.g - b.g) <= CHANNEL_ROUNDING &&

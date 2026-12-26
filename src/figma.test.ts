@@ -157,11 +157,12 @@ describe('toStyleSpec', () => {
     );
   });
 
-  it('폭이 정해진 글자의 정렬은 미검사로 남긴다', () => {
-    const align = (textAutoResize: string) =>
-      read(title, { style: { ...title.style, textAlignHorizontal: 'CENTER', textAutoResize } }).unsupported;
-    assert.deepEqual(align('HEIGHT'), { 'typography.textAlign': 'CENTER' });
-    assert.deepEqual(align('WIDTH_AND_HEIGHT'), {});
+  it('위치로 비교할 수 없는 양쪽 정렬만 미검사로 남긴다', () => {
+    const align = (textAlignHorizontal: string, textAutoResize: string) =>
+      read(title, { style: { ...title.style, textAlignHorizontal, textAutoResize } }).unsupported;
+    assert.deepEqual(align('JUSTIFIED', 'HEIGHT'), { 'typography.textAlign': 'JUSTIFIED' });
+    assert.deepEqual(align('CENTER', 'HEIGHT'), {});
+    assert.deepEqual(align('JUSTIFIED', 'WIDTH_AND_HEIGHT'), {});
   });
 
   it('비교 엔진이 시안과 다른 값을 잡는다', () => {

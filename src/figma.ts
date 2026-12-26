@@ -268,10 +268,8 @@ function readText(node: FigmaNode, spec: StyleSpec, unsupported: Record<string, 
   if (style.textDecoration && style.textDecoration !== 'NONE') {
     unsupported['typography.textDecoration'] = style.textDecoration;
   }
-  // 폭이 내용에 맞춰지는 글자는 정렬이 달라도 똑같이 보인다.
-  if (!spec.hugsText && style.textAlignHorizontal && style.textAlignHorizontal !== 'LEFT') {
-    unsupported['typography.textAlign'] = style.textAlignHorizontal;
-  }
+  // 나머지 정렬은 글자가 놓인 위치로 비교한다.
+  if (!spec.hugsText && style.textAlignHorizontal === 'JUSTIFIED') unsupported['typography.textAlign'] = 'JUSTIFIED';
   if (visiblePaints(node.strokes).length > 0) unsupported['typography.stroke'] = '글자 외곽선';
 
   for (const id of new Set(node.characterStyleOverrides)) {

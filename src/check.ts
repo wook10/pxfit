@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 
 import { chromium, type CDPSession, type Page } from 'playwright';
 
-import { compareSpecs, DEFAULT_TOLERANCE, type Finding, type Status } from './compare.ts';
+import { compareSpecs, DEFAULT_TOLERANCE, isSameColor, type Finding, type Status } from './compare.ts';
 import type { CheckInput } from './config.ts';
 import { hasLineHeight, isDrawn, isGraphic, isHugText, isPicture, isSingleLine, textRounding, toStyleSpec, type FigmaNode } from './figma.ts';
 import { forceStates, markTexts, measure, settle, usedFonts, type Measured, type Rect, type UsedFont } from './measure.ts';
@@ -267,8 +267,14 @@ function compareTree(
       const isInvisible = !isVisibleContent(node, design) && !pictureFinding;
       const boxes = boxesOf.get(element.key) ?? [];
       const isPaintedElsewhere = node.type !== 'TEXT' && mergePaints(node, design, boxes, root);
-      const rendered = toRenderedSpec(node, design, element, fonts, node.type === 'TEXT' && boxes.length > 0);
+      const isShared = node.type === 'TEXT' && boxes.length > 0;
+      const rendered = toRenderedSpec(node, design, element, fonts, isShared);
       if (isPaintedElsewhere) dropPaints(rendered);
+      if (isPictured) dropDrawnPaints(design, rendered, element);
+      if (isInvisible && isUnpainted(element)) {
+        matchPadding(node, design, rendered, element);
+        excludeHiddenRadius(node, design, rendered, root);
+      }
       const isCentered = node.type === 'TEXT' && centerLine(node, design, rendered, element);
       const designBox = design.box as Rect | undefined;
       const renderedBox = rendered.box as Rect | undefined;
@@ -280,11 +286,14 @@ function compareTree(
       const error = placed?.error ?? 0;
       design.slack = {
         'box.height': heightRounding(node, parent),
+        'box.x': ancestor && followsHugText(node, ancestor.node) ? HUG_TEXT_SHIFT : 0,
         'box.y': error,
         gap: parent?.layoutMode === 'VERTICAL' ? error + (previous?.error ?? 0) : 0,
       };
       if (isInvisible) excludeFlexibleSize(node, design, rendered);
       if (isCentered) for (const spec of [design, rendered]) spec.box = { ...spec.box, height: undefined };
+      // 요소의 폭은 글자 칸이 아니라 상자의 폭이므로 상자 레이어에서 비교한다.
+      if (isShared && !design.hugsText) for (const spec of [design, rendered]) spec.box = { ...spec.box, width: undefined };
       design.excluded = { ...design.excluded, ...skip };
       // 그림으로 비교한 칠과 선은 수치로 비교하지 못했다고 다시 알리지 않는다.
       const isRedundant = ({ path, status }: Finding) =>
@@ -364,6 +373,54 @@ function dropPaints(spec: StyleSpec) {
   spec.excluded = keep(spec.excluded);
 }
 
+function isUnpainted({ background, hasBackgroundImage, border, shadow, outline }: Measured): boolean {
+  return !background && !hasBackgroundImage && !outline && Object.keys(border).length === 0 && shadow.length === 0;
+}
+
+/** 아이콘을 CSS로 그리면 시안 상자에 없던 칠이 화면에만 생긴다. 그림으로 비교했으므로 수치로 다시 비교하지 않는다. */
+function dropDrawnPaints(design: StyleSpec, rendered: StyleSpec, { outline }: Measured) {
+  if (!design.radius) return;
+  if (!design.fill) rendered.fill = undefined;
+  // outline은 상자 바깥에 그려져 그림 비교에 들어가지 않는다.
+  if (!design.border && !outline) rendered.border = undefined;
+  if (Object.values(design.radius).every((value) => value === 0)) design.radius = rendered.radius = undefined;
+}
+
+/** 배치용 상자의 여백은 어느 요소에 넣어도 똑같이 보인다. 시안 상자에 여백이 없고 화면 여백을 빼야 크기가 맞으면 안쪽 자리로 비교한다. */
+function matchPadding(node: FigmaNode, design: StyleSpec, rendered: StyleSpec, { box, padding }: Measured) {
+  const fits = (value: number, wanted = NaN) => Math.abs(value - wanted) <= DEFAULT_TOLERANCE.geometry;
+  const width = box.width - padding.left - padding.right;
+  const height = box.height - padding.top - padding.bottom;
+  if (!node.paddingLeft && !node.paddingRight && !fits(box.width, design.box?.width) && fits(width, design.box?.width)) {
+    rendered.box = { ...rendered.box, x: box.x + padding.left, width };
+  }
+  if (!node.paddingTop && !node.paddingBottom && !fits(box.height, design.box?.height) && fits(height, design.box?.height)) {
+    rendered.box = { ...rendered.box, y: box.y + padding.top, height };
+  }
+}
+
+/** 칠이 없는 상자의 모서리는 안쪽 상자나 이미지를 잘라낼 때만 보인다. */
+function excludeHiddenRadius(node: FigmaNode, design: StyleSpec, rendered: StyleSpec, root: FigmaNode) {
+  const corners = ['topLeft', 'topRight', 'bottomRight', 'bottomLeft'] as const;
+  if (corners.every((corner) => design.radius?.[corner] === rendered.radius?.[corner])) return;
+  const inner = drawnNodes(node).filter((child) => child !== node && child.type !== 'TEXT');
+  if (inner.some((child) => isVisibleContent(child, toStyleSpec(child, root)))) return;
+  design.excluded = { ...design.excluded, radius: '칠이 없는 상자라 모서리가 보이지 않음' };
+}
+
+// 위치의 허용 오차와 더하면 1px이 된다.
+const HUG_TEXT_SHIFT = 0.5;
+
+/** 피그마는 글자 폭을 정수로 올리므로, 같은 줄에서 그 뒤에 놓인 레이어는 화면보다 조금 밀려 있다. */
+function followsHugText(node: FigmaNode, ancestor: FigmaNode): boolean {
+  const inFlow = (ancestor.children ?? []).filter((child) => isDrawn(child) && child.layoutPositioning !== 'ABSOLUTE');
+  const index = inFlow.findIndex((child) => drawnNodes(child).includes(node));
+  const holder = inFlow[index];
+  if (!holder) return false;
+  if (ancestor.layoutMode === 'HORIZONTAL' && inFlow.slice(0, index).some((child) => toStyleSpec(child, ancestor).hugsText)) return true;
+  return holder !== node && followsHugText(node, holder);
+}
+
 function excludePictures(node: FigmaNode, design: StyleSpec) {
   if (!isPicture(node)) return;
   const { unsupported = {} } = design;
@@ -440,13 +497,13 @@ function isVisibleContent(node: FigmaNode, { fill, border, shadow, unsupported =
 }
 
 function toRenderedSpec(node: FigmaNode, design: StyleSpec, element: Measured, fonts: UsedFont[], isShared: boolean): StyleSpec {
-  const { box, text, shadow, background, hasBackgroundImage, opacity } = element;
+  const { box, text, shadow, background, backdrop, hasBackgroundImage, opacity } = element;
   const unsupported: Record<string, string> = {};
   const spec: StyleSpec = { box, opacity, unsupported };
 
   if (node.type === 'TEXT') {
     if (text) {
-      const across = design.hugsText ? text : box;
+      const across = placeAcross(node, design, text, box, isShared);
       const down = hasLineHeight(node) ? text : box;
       spec.box = { x: across.x, width: across.width, y: down.y, height: down.height };
     } else {
@@ -466,11 +523,24 @@ function toRenderedSpec(node: FigmaNode, design: StyleSpec, element: Measured, f
     }
   }
 
-  spec.fill = { background };
+  // 배경이 투명해도 뒤에 같은 색이 비치면 똑같이 보인다.
+  const wanted = design.fill?.background;
+  const showsBackdrop = !background && !hasBackgroundImage && wanted && backdrop && isSameColor(wanted, backdrop);
+  spec.fill = { background: showsBackdrop ? backdrop : background };
   if (hasBackgroundImage) unsupported['fill.background'] = '배경 이미지나 그라데이션';
   readLines(design, element, spec, unsupported);
   spec.shadow = shadow;
   return spec;
+}
+
+/** 글자가 놓인 가로 위치. 폭이 정해진 글자 칸은 시안의 정렬대로 글자를 놓았을 때 칸이 있을 자리로 바꾼다. */
+function placeAcross(node: FigmaNode, design: StyleSpec, text: Rect, box: Rect, isShared: boolean): Pick<Rect, 'x' | 'width'> {
+  // 상자와 글자가 한 요소면 글자 칸의 폭을 알 수 없으므로 시안의 폭을 쓴다.
+  const width = isShared ? (design.box?.width ?? box.width) : box.width;
+  if (isShared && Math.abs(text.width - width) <= DEFAULT_TOLERANCE.hugTextWidth) design.hugsText = true;
+  if (design.hugsText) return text;
+  const shift = { CENTER: 0.5, RIGHT: 1 }[node.style?.textAlignHorizontal ?? ''] ?? 0;
+  return { x: text.x + (text.width - width) * shift, width };
 }
 
 /** 포커스 링처럼 outline만 있으면 테두리로 비교한다. */

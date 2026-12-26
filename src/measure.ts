@@ -27,7 +27,10 @@ export interface Measured {
   /** 모서리마다 [가로, 세로] 반지름 */
   radius: [number, number][];
   background?: RGBA;
+  /** 요소 뒤로 비치는 조상의 불투명한 배경색 */
+  backdrop?: RGBA;
   hasBackgroundImage: boolean;
+  padding: { top: number; right: number; bottom: number; left: number };
   border: { top?: BorderSide; right?: BorderSide; bottom?: BorderSide; left?: BorderSide };
   borderStyles: string[];
   /** offset은 상자 끝에서 바깥으로 떨어진 거리 */
@@ -220,6 +223,20 @@ function measureInPage(elements: Element[]): Measured[] {
     return Math.abs(y - text.y) <= 1 && Math.abs(height - text.height) <= 1 ? { y, height } : undefined;
   };
 
+  const backdropOf = (element: Element): RGBA | undefined => {
+    const rect = element.getBoundingClientRect();
+    for (let node = element.parentElement; node; node = node.parentElement) {
+      const { backgroundColor, backgroundImage } = getComputedStyle(node);
+      if (backgroundImage !== 'none') return undefined;
+      const color = toColor(backgroundColor);
+      if (color.a === 0) continue;
+      const { left, top, right, bottom } = node.getBoundingClientRect();
+      const isBehind = left <= rect.left && top <= rect.top && right >= rect.right && bottom >= rect.bottom;
+      return color.a === 1 && isBehind ? color : undefined;
+    }
+    return undefined;
+  };
+
   const toShadows = (css: string): Shadow[] =>
     css === 'none'
       ? []
@@ -287,7 +304,14 @@ function measureInPage(elements: Element[]): Measured[] {
         style.borderBottomLeftRadius,
       ].map(toRadius),
       background: background.a > 0 ? background : undefined,
+      backdrop: backdropOf(element),
       hasBackgroundImage: style.backgroundImage !== 'none',
+      padding: {
+        top: parseFloat(style.paddingTop),
+        right: parseFloat(style.paddingRight),
+        bottom: parseFloat(style.paddingBottom),
+        left: parseFloat(style.paddingLeft),
+      },
       border,
       borderStyles,
       outline:
