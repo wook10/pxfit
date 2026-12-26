@@ -1,7 +1,18 @@
 {
   "name": "@wook10-dev/pxlint",
   "version": "0.2.0",
-  "description": "피그마 시안의 값과 브라우저에 그려진 값을 요소별로 비교하는 명령줄 도구",
+  "description": "Compare Figma designs with what the browser actually renders, element by element.",
+  "keywords": [
+    "figma",
+    "design-to-code",
+    "visual-regression",
+    "css",
+    "lint",
+    "playwright",
+    "mcp",
+    "cli"
+  ],
+  "homepage": "https://wook10.github.io/pxlint/",
   "license": "MIT",
   "publishConfig": {
     "access": "public"
