@@ -414,6 +414,83 @@ describe('check', { concurrency: 4 }, () => {
     assert.deepEqual(paths(await run(tall(8), padded), 'fail'), []);
   });
 
+  it('칠이 없는 묶음은 어느 요소에 연결해도 안에 보이는 것의 위치로 비교한다', async () => {
+    const red = (id: string, x: number, y: number): FigmaNode => ({ ...box(id, 0, { fills: [solid(255, 0, 0)] }), ...rect(x, y, 40, 20) });
+    const holder = (id: string, y: number, child: FigmaNode, changes: Partial<FigmaNode> = {}): FigmaNode =>
+      ({ ...box(id, 0, { children: [child], ...changes }), ...rect(20, y, 200, 20) });
+    const card = { ...box('1:2', 0, { fills: [solid(238, 238, 238)], layoutMode: 'VERTICAL', children: [
+      holder('1:3', 20, red('1:4', 20, 20)), holder('1:5', 48, red('1:6', 20, 48), { layoutSizingVertical: 'FIXED' }),
+    ] }), ...rect(0, 0, 240, 88) };
+    const html = (second = '', inner = '') => `<section data-figma-id="1:2" style="width:240px;height:88px;padding:20px;background:#eee">
+      <div data-figma-id="1:3" style="margin:-20px;padding:20px"><i data-figma-id="1:4" style="display:block;width:40px;height:20px;background:red"></i></div>
+      <div data-figma-id="1:5" style="padding-top:8px;${second}"><i data-figma-id="1:6" style="display:block;width:40px;height:20px;background:red;${inner}"></i></div></section>`;
+    const failures = async (...styles: string[]) => paths(await run(page([card]), html(...styles)), 'fail');
+    assert.deepEqual(await failures(), []);
+    assert.deepEqual(await failures('padding-top:9px'), ['1:5 gap']);
+    assert.deepEqual(await failures('margin-left:1px'), ['1:5 box.x']);
+    assert.deepEqual(await failures('', 'width:41px'), ['1:6 box.width']);
+    assert.deepEqual(await failures('', 'background:#fe0000;border-radius:1px'), ['topLeft', 'topRight', 'bottomRight', 'bottomLeft'].map((corner) => `1:6 radius.${corner}`).concat('1:6 fill.background'));
+    const painted = await failures('background:#ddd');
+    assert.ok(painted.includes('1:5 fill.background') && painted.includes('1:5 gap'));
+  });
+
+  it('묶음 안에서 하나만 밀리거나 커져도 놓치지 않는다', async () => {
+    const icon = (id: string, x: number): FigmaNode => ({ ...box(id, 0, { fills: [solid(255, 0, 0)] }), ...rect(x, 0, 20, 20) });
+    const row = { ...box('1:2', 0, { layoutMode: 'HORIZONTAL', layoutSizingHorizontal: 'HUG', children: [icon('1:3', 0), icon('1:4', 30)] }), ...rect(0, 0, 50, 20) };
+    const html = (first = '', second = '') => `<div data-figma-id="1:2" style="display:flex;gap:10px">${[['1:3', first], ['1:4', second]]
+      .map(([id, style]) => `<i data-figma-id="${id}" style="width:20px;height:20px;background:red;${style}"></i>`).join('')}</div>`;
+    const failures = async (...styles: string[]) => paths(await run(page([row]), html(...styles)), 'fail');
+    assert.deepEqual(await failures(), []);
+    assert.deepEqual(await failures('position:relative;left:1px'), ['1:3 box.x', '1:4 gap']);
+    assert.deepEqual(await failures('', 'margin-left:1px'), ['1:4 gap']);
+    assert.ok((await failures('width:21px')).includes('1:3 box.width'));
+    assert.ok((await failures('position:relative;top:1px')).length > 0);
+  });
+
+  it('표의 칸처럼 글자 칸이 넓어도 글자가 같은 자리에 있으면 통과하고, 옮겨지면 잡는다', async () => {
+    const cell = (id: string, x: number): FigmaNode => ({
+      ...text(id, x, 0),
+      ...rect(x, 0, 100, 20),
+      layoutSizingHorizontal: 'FIXED',
+      style: { ...text('', 0, 0).style, textAutoResize: 'HEIGHT' },
+    });
+    const design = page([{ ...box('1:2', 0, { layoutMode: 'HORIZONTAL', itemSpacing: 16, children: [cell('1:3', 0), cell('1:4', 116)] }), ...rect(0, 0, 216, 20) }]);
+    const html = (width: number) => `<div data-figma-id="1:2" style="display:flex">
+      <p data-figma-id="1:3" style="width:${width}px">Save</p><p data-figma-id="1:4" style="width:${width}px">Save</p></div>`;
+    assert.deepEqual(paths(await run(design, html(116)), 'fail'), []);
+    assert.deepEqual(paths(await run(design, html(117)), 'fail'), ['1:4 gap']);
+  });
+
+  it('테두리로 그린 구분선은 색을 칠한 구분선과 같게 본다', async () => {
+    const line = { ...box('1:2', 0, { type: 'RECTANGLE', fills: [solid(228, 228, 231)] }), ...rect(0, 0, 200, 1) };
+    const html = (border: string) => `<hr data-figma-id="1:2" style="width:200px;border:0;border-top:${border}">`;
+    assert.deepEqual(paths(await run(page([line]), html('1px solid #e4e4e7')), 'fail'), []);
+    assert.deepEqual(paths(await run(page([line]), html('1px solid #d4d4d8')), 'fail'), ['1:2 fill.background']);
+    assert.deepEqual(paths(await run(page([line]), html('2px solid #e4e4e7')), 'fail'), ['1:2 box.height']);
+    assert.ok(paths(await run(page([line]), html('1px dashed #e4e4e7')), 'fail').includes('1:2 fill.background'));
+  });
+
+  it('밑선을 맞춘 글자는 반올림된 1px까지만 허용한다', async () => {
+    const design = (counterAxisAlignItems: string) =>
+      page([{ ...box('1:2', 0, { layoutMode: 'HORIZONTAL', counterAxisAlignItems, fills: [solid(238, 238, 238)], children: [text('1:3', 0, 10)] }), ...rect(0, 0, 200, 40) }]);
+    const html = (top: number) => `<div data-figma-id="1:2" style="width:200px;height:40px;padding-top:${top}px;background:#eee"><p data-figma-id="1:3">Save</p></div>`;
+    assert.deepEqual(paths(await run(design('BASELINE'), html(11)), 'fail'), []);
+    assert.deepEqual(paths(await run(design('BASELINE'), html(12)), 'fail'), ['1:3 box.y']);
+    assert.deepEqual(paths(await run(design('MIN'), html(11)), 'fail'), ['1:3 box.y']);
+  });
+
+  it('아이콘 선의 경계는 농도가 조금 달라도 통과하지만 색이나 굵기가 다르면 잡는다', async () => {
+    const icon = { ...box('1:3', 0, { type: 'VECTOR', fills: [], strokes: [solid(24, 24, 27)] }), ...rect(0, 0, 20, 20) };
+    const design = page([{ ...box('1:2', 0, { children: [icon] }), ...rect(0, 0, 20, 20) }]);
+    // 선 하나는 픽셀에 딱 맞고 하나는 걸쳐서, 온전한 색과 섞인 색이 모두 있다.
+    const html = (width: number, color = '#18181b') => `<svg data-figma-id="1:2" style="display:block" width="20" height="20" stroke="${color}">
+      <path d="M4 2v16" stroke-width="2"/><path d="M8 10h10" stroke-width="${width}"/></svg>`;
+    const failures = async (...line: [number, string?]) => paths(await run(design, html(...line), {}, {}, { image: await draw(html(1.7)) }), 'fail');
+    assert.deepEqual(await failures(1.5), []);
+    assert.deepEqual(await failures(1.7, '#27272a'), ['1:2 pixels']);
+    assert.deepEqual(await failures(1), ['1:2 pixels']);
+  });
+
   it('CSS로 그린 아이콘은 그림으로만 비교한다', async () => {
     const ring = { ...box('1:3', 0, { type: 'ELLIPSE', strokes: [solid(160, 160, 170)], strokeWeight: 1 }), ...rect(0, 0, 20, 20) };
     const design = page([{ ...box('1:2', 0, { fills: [solid(255, 255, 255)], children: [ring] }), ...rect(0, 0, 20, 20) }]);
