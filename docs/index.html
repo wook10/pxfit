@@ -28,7 +28,7 @@
 }
 * { box-sizing: border-box; min-width: 0 }
 [hidden] { display: none !important }
-html { scroll-behavior: smooth; scroll-padding-top: 72px }
+html { scroll-behavior: smooth; scroll-padding-top: 72px; scrollbar-gutter: stable }
 body { margin: 0; background: var(--night); color: #eceef1; font: 17px/1.6 'Atkinson Hyperlegible Next', Verdana, sans-serif; overflow-x: clip }
 h1, h2, h3, p, pre, ol, ul, table { margin: 0; padding: 0 }
 a { color: inherit; text-underline-offset: 3px }
@@ -94,6 +94,8 @@ h2 { font-size: clamp(27px, 2.4vw, 34px); font-weight: 800; line-height: 1.2; le
 .pages a { color: var(--soft) }
 .pages a[aria-current] { color: var(--sky); font-weight: 700 }
 .pages a:last-child { margin-top: 16px }
+/* 이미 열린 글을 다시 눌러도 맨 위에 머물게 한다. */
+article { scroll-margin-top: 100vh }
 article h1 { font-size: 34px; font-weight: 800; line-height: 1.2; letter-spacing: -.02em }
 article h1 + p { margin-top: 10px; color: var(--soft); font-size: 17px }
 article section { padding-top: 40px }
