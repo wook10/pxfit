@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pxlint - Compare Figma designs with the browser</title>
+<meta name="description" content="A command-line tool that compares a Figma design with what the browser renders and lists the values that are off.">
+<meta name="theme-color" content="#18191c">
+<meta property="og:title" content="pxlint">
+<meta property="og:description" content="Compares a Figma design with what the browser renders and lists the values that are off.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://wook10.github.io/pxlint/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-5 -5 34 34'%3E%3Crect x='-5' y='-5' width='34' height='34' rx='7' fill='%2318191c'/%3E%3Cpath fill='none' stroke='%234a7dff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round' d='M2.5 7.5v-5h5M16.5 2.5h5v5M21.5 16.5v5h-5M7.5 21.5h-5v-5'/%3E%3Crect x='7.5' y='7.5' width='9' height='9' rx='1.5' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;700&family=Atkinson+Hyperlegible+Next:wght@400;700;800&display=swap">
+<style>
+:root {
+  color-scheme: dark;
+  --night: #18191c;
+  --blue: #2b62f6;
+  --sky: #6fc3f7;
+  --off: #ff8a4c;
+  --soft: #a3a8b1;
+  --panel: #232529;
+  --line: #34373d;
+  --mono: 'Atkinson Hyperlegible Mono', Consolas, monospace;
+}
+* { box-sizing: border-box; min-width: 0 }
+html { scroll-behavior: smooth; scroll-padding-top: 72px }
+body { margin: 0; background: var(--night); color: #eceef1; font: 17px/1.6 'Atkinson Hyperlegible Next', Verdana, sans-serif; overflow-x: clip }
+h1, h2, h3, p, pre, ol, ul, table { margin: 0; padding: 0 }
+a { color: inherit; text-underline-offset: 3px }
+a:hover { text-decoration-thickness: 2px }
+:focus-visible { outline: 3px solid #fff; outline-offset: 4px }
+code, pre { font-family: var(--mono) }
+code { font-size: .92em; overflow-wrap: anywhere }
+pre { overflow-x: auto; padding: 16px 20px; border-radius: 8px; background: var(--panel); font-size: 15px; line-height: 1.6 }
+pre code { font-size: 1em; overflow-wrap: normal }
+
+.bar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 24px; height: 56px; padding-inline: clamp(16px, 2.5vw, 32px); border-bottom: 1px solid var(--line); background: var(--night) }
+.logo { margin-right: auto; padding-block: 8px; font-size: 20px; font-weight: 700; text-decoration: none }
+nav { display: flex; align-items: center; gap: 24px }
+nav a { display: flex; align-items: center; min-height: 44px; font-size: 15px; text-decoration: none }
+nav a:hover { color: var(--sky) }
+.hero { padding: clamp(72px, 9vw, 116px) 16px clamp(64px, 7.5vw, 96px); text-align: center }
+h1 { width: fit-content; margin-inline: auto; padding-bottom: .1em; background: linear-gradient(100deg, #4a7dff 10%, #45d0ee 90%); background-clip: text; color: transparent; font-size: clamp(44px, 5.6vw, 78px); font-weight: 800; line-height: 1.2; letter-spacing: -.03em; text-wrap: balance }
+.pitch { max-width: 34em; margin: 20px auto 0; color: var(--soft); font-size: clamp(18px, 1.6vw, 21px); text-wrap: balance }
+.go { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin-top: 36px }
+.go a, .result button { display: inline-flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 20px; border: 0; border-radius: 8px; background: var(--panel); color: inherit; font: inherit; font-size: 16px; font-weight: 700; text-decoration: none; cursor: pointer }
+.go a:hover { background: var(--line) }
+.go a:first-child, .result button { background: var(--blue); color: #fff }
+.go a:first-child:hover, .result button:hover { background: #1f51d6 }
+.band { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 14px; padding: 18px 16px; border-block: 1px solid var(--line) }
+.band a { color: var(--soft); font-size: 15px }
+.tally { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 .3em; font-size: 20px; font-weight: 700; line-height: 1.5 }
+.tally > span { display: flex; white-space: pre }
+.count { display: flex; justify-content: flex-end; width: 2ch; color: var(--sky) }
+.digit[hidden] { display: none }
+.digit { width: 1ch; height: 1.5em; overflow: hidden }
+.digit span { display: block; white-space: pre-line; text-align: center }
+.points { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px clamp(32px, 6vw, 76px); max-width: 960px; margin-inline: auto; padding: 72px 0 40px }
+.points h2 { font-size: 21px; line-height: 1.3; letter-spacing: -.01em }
+.points p { font-size: 16px }
+
+main { padding-inline: clamp(20px, 5vw, 48px) }
+section { padding-block: clamp(40px, 5vw, 64px) }
+section > * { max-width: 960px; margin-inline: auto }
+h2 { font-size: clamp(27px, 2.4vw, 34px); font-weight: 800; line-height: 1.2; letter-spacing: -.02em; text-wrap: balance }
+h2 + p { margin-top: 10px; color: var(--soft); font-size: 17px }
+.stage { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; margin-top: 36px }
+.stage figure { display: grid; grid-template-rows: auto 1fr; gap: 12px; margin: 0 }
+.ui { padding: 24px 22px 28px; border-radius: 8px; background: #fff; color: #000 }
+.ui h3 { font-size: 22px; line-height: 1.2 }
+.ui p { margin-top: 6px; color: #595959; font-size: 16px }
+.ui div { margin-top: 28px; padding: 12px 16px; border: 1px solid #b3b3b3; border-radius: 12px; font-size: 17px; line-height: 26px }
+.ui b { display: grid; place-items: center; height: 56px; margin-top: 24px; border-radius: 12px; background: #000; color: #fff; font-size: 17px }
+.ui.broken b { height: 52px; margin-top: 20px; border-radius: 8px }
+.ui.marked b { outline: 2px solid var(--off); outline-offset: 3px }
+.result { display: flex; flex-direction: column; margin-top: 39px }
+.result strong { font-size: 21px; line-height: 1.2 }
+.result table { margin: 16px 0 24px }
+.result th, .result td { padding: 9px 12px 9px 0; border-bottom: 1px solid var(--line); font-size: 16px }
+.result tbody th { width: 46%; font-weight: 400 }
+.result .off { color: var(--off); font-weight: 700 }
+.result button { align-self: start; margin-top: auto }
+.fine { margin-top: 28px; color: var(--soft); font-size: 16px }
+
+.wide { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 9fr); gap: 24px 48px }
+table { width: 100%; border-collapse: collapse; line-height: 1.45 }
+th, td { padding: 13px 24px 13px 0; text-align: left; vertical-align: top }
+thead th { padding-top: 0; color: var(--soft); font-weight: 400 }
+tbody th { width: 36% }
+tbody tr.no { color: var(--soft) }
+ol { padding-left: 1.3em }
+li { padding-left: 8px }
+li + li { margin-top: 32px }
+li::marker { font-weight: 700 }
+li pre { margin-top: 14px }
+.prose p + p { margin-top: 18px }
+.soft { color: var(--soft) }
+.need { margin-bottom: 32px }
+.ask p + pre, .ask pre + p { margin-top: 16px }
+footer { display: flex; flex-wrap: wrap; gap: 4px 28px; margin-top: 40px; padding: 24px clamp(16px, 2.5vw, 32px); border-top: 1px solid var(--line); color: var(--soft); font-size: 15px }
+footer span { margin-right: auto }
+
+@media (max-width: 900px) {
+  .wide { grid-template-columns: minmax(0, 1fr) }
+  .stage { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .result { grid-column: 1 / -1; margin-top: 0 }
+}
+@media (max-width: 560px) {
+  h1 { font-size: 10.4vw }
+  .points { grid-template-columns: minmax(0, 1fr); padding-top: 48px }
+  .stage { gap: 24px 12px }
+  .ui { padding: 20px 14px 24px }
+  .ui h3 { font-size: 20px }
+  .ui p { font-size: 14px }
+  table { font-size: 16px }
+}
+</style>
+</head>
+<body>
+<header class="bar">
+  <a class="logo" href="#top">pxlint</a>
+  <nav aria-label="Main">
+    <a href="https://github.com/wook10/pxlint#readme">Manual (Korean)</a>
+    <a href="https://www.npmjs.com/package/@wook10-dev/pxlint">npm</a>
+    <a href="https://github.com/wook10/pxlint" aria-label="GitHub"><svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></a>
+  </nav>
+</header>
+
+<div class="hero" id="top">
+  <h1>Lint your page<br>against the design</h1>
+  <p class="pitch">pxlint measures your page in a real browser and fails when it doesn’t match your Figma design.</p>
+  <div class="go">
+    <a href="#start">Get started</a>
+    <a href="#example">See an example</a>
+    <a href="https://github.com/wook10/pxlint"><svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg> GitHub</a>
+  </div>
+</div>
+
+<div class="band">
+  <p class="tally"><span>Checks a page in 2 seconds.</span> <span>Catches <span class="count" id="caught" role="img" aria-label="98"></span>% of mistakes.</span></p>
+  <a href="#measured">How we measured</a>
+</div>
+
+<main>
+  <div class="points">
+    <div><h2>Exact</h2><p>Compares size, spacing, font, color, corners and shadow. Boxes have to sit within 0.5px.</p></div>
+    <div><h2>Automatic</h2><p>One command, about two seconds a page. Run it in CI and a mismatch stops the build.</p></div>
+    <div><h2>Ready for AI</h2><p>Connect it as an MCP server, and your assistant checks its own work against Figma.</p></div>
+  </div>
+
+  <section id="example">
+    <h2>Four pixels are hard to see</h2>
+    <p>These two look the same. pxlint measures both and shows you what’s off.</p>
+    <div class="stage">
+      <figure><figcaption>Design</figcaption><div class="ui" id="design"><h3>Book a booth</h3><p>Until December 11</p><div>Class 2-1</div><b>Apply</b></div></figure>
+      <figure><figcaption>Page</figcaption><div class="ui broken" id="page"><h3>Book a booth</h3><p>Until December 11</p><div>Class 2-1</div><b>Apply</b></div></figure>
+      <div class="result">
+        <strong id="verdict" role="status"></strong>
+        <table>
+          <thead><tr><th scope="col">Button</th><th scope="col">Design</th><th scope="col">Page</th></tr></thead>
+          <tbody id="values"></tbody>
+        </table>
+        <button type="button" id="action"></button>
+      </div>
+    </div>
+    <p class="fine">This example is measured by a script on this page. pxlint does the same for every element you link to a Figma layer. Its messages are in Korean for now.</p>
+  </section>
+
+  <section>
+    <div class="wide"><h2>What has to line up</h2>
+    <table>
+    <thead><tr><th scope="col">Compared</th><th scope="col">Passes when</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Position, size, gaps</th><td>Within 0.5px. Text gets a little more: 2px in width if it sizes itself, and 1px up or down if it sits on a shared baseline.</td></tr>
+      <tr><th scope="row">Font, weight, line height, letter spacing</th><td>The same.</td></tr>
+      <tr><th scope="row">Colors, borders, corners, shadows</th><td>The same.</td></tr>
+      <tr><th scope="row">Icons</th><td>No more than 1% of the pixels differ.</td></tr>
+      <tr><th scope="row">Hover and focus</th><td>The same rules. CSS states only, not ones made with JavaScript.</td></tr>
+      <tr class="no"><th scope="row">Images and gradients</th><td>Not compared. pxlint lists them for you to look at.</td></tr>
+      <tr class="no"><th scope="row">Pages behind a login</th><td>Can’t be opened yet.</td></tr>
+    </tbody>
+  </table></div>
+  </section>
+
+  <section id="start">
+    <div class="wide"><h2>Check your own page</h2>
+    <div>
+<p class="need">You need Node.js 22.18 or later.</p>
+<pre class="need"><code>npm install --save-dev @wook10-dev/pxlint
+npx playwright install chromium</code></pre>
+    <ol>
+    <li>Put a Figma token in <code>.env</code> as <code>FIGMA_TOKEN</code>, and keep that file out of git. Then save the frame you’re building and write out its layer IDs.
+<pre><code>npx pxlint pull "&lt;link to the frame&gt;"
+npx pxlint spec</code></pre></li>
+    <li>Tell pxlint which element is which layer. If you can’t touch the markup, a mapping file does the same job.
+<pre><code>&lt;aside data-figma-id="1:2"&gt;
+  &lt;button data-figma-id="1:3 1:4"&gt;Save&lt;/button&gt;
+&lt;/aside&gt;</code></pre></li>
+    <li>Compare. The command fails if anything is off, so you can run it in CI. The report shows each mistake on a picture of your page.
+<pre><code>npx pxlint check http://localhost:3000 \
+  pxlint/&lt;design&gt;.json --report pxlint/report.html</code></pre></li>
+  </ol>
+    </div></div>
+  </section>
+
+  <section class="ask">
+    <div class="wide"><h2>Or hand it to your AI assistant</h2>
+    <div>
+      <p>pxlint is also an MCP server. In Claude Code, connect it once:</p>
+<pre><code>claude mcp add pxlint -- \
+  node node_modules/@wook10-dev/pxlint/dist/cli.js mcp</code></pre>
+      <p>Then start your dev server and ask. The token stays in <code>.env</code>, not in the chat.</p>
+<pre style="white-space:pre-wrap"><code>Use pxlint to compare http://localhost:3000 with &lt;link to the frame&gt; and fix it until it passes.</code></pre>
+    </div></div>
+  </section>
+
+  <section id="measured">
+    <div class="wide"><h2>How we measured</h2>
+    <div class="prose">
+      <p>We saved six screens of a real app and ran the whole pxlint command on each, starting the browser included. It compared 7,644 values in 12.4 seconds, about two seconds a screen.</p>
+      <p>Then we planted 144 small mistakes in those screens, one at a time: a box moved by 1px, text moved by 2px, a wrong color, a wrong corner. pxlint caught 141 of them.</p>
+      <p class="soft">Your time depends on your screens and your computer. We haven’t measured how often pxlint raises a false alarm.</p>
+    </div></div>
+  </section>
+</main>
+
+<footer>
+  <span>MIT license</span>
+  <a href="https://github.com/wook10/pxlint/issues">Report a bug or a false alarm</a>
+  <a href="https://github.com/wook10/pxlint">GitHub</a>
+</footer>
+
+<script>
+{
+  const $ = (id) => document.getElementById(id);
+  const strips = [10, 1].map((unit) => {
+    const strip = Object.assign(document.createElement('span'), { textContent: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0].join('\n') });
+    const digit = Object.assign(document.createElement('span'), { className: 'digit' });
+    digit.append(strip);
+    $('caught').append(digit);
+    return { digit, strip, unit };
+  });
+  const show = (value) => {
+    for (const { digit, strip, unit } of strips) {
+      const carry = Math.max(0, (value % unit) - unit + 1);
+      const turn = unit === 1 ? value % 10 : Math.floor(value / unit) + carry;
+      digit.hidden = unit > 1 && turn === 0;
+      strip.style.transform = `translateY(${-turn * 1.5}em)`;
+    }
+  };
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    show(98);
+  } else {
+    const start = performance.now();
+    const tick = () => {
+      const done = Math.min(1, (performance.now() - start) / 2000);
+      show(98 * (1 - (1 - done) ** 3));
+      if (done < 1) requestAnimationFrame(tick);
+    };
+    tick();
+  }
+
+  const [page, action] = [$('page'), $('action')];
+  const measure = (ui) => {
+    const [field, button] = [ui.querySelector('div'), ui.querySelector('b')];
+    const box = button.getBoundingClientRect();
+    return {
+      'Gap above': box.top - field.getBoundingClientRect().bottom,
+      Height: box.height,
+      Corners: parseFloat(getComputedStyle(button).borderTopLeftRadius),
+    };
+  };
+  const compare = () => {
+    const actual = measure(page);
+    let off = 0;
+    $('values').replaceChildren(...Object.entries(measure($('design'))).map(([name, wanted]) => {
+      const isOff = Math.abs(wanted - actual[name]) > 0.5;
+      if (isOff) off++;
+      const row = document.createElement('tr');
+      row.append(
+        Object.assign(document.createElement('th'), { scope: 'row', textContent: name }),
+        Object.assign(document.createElement('td'), { textContent: `${Math.round(wanted)}px` }),
+        Object.assign(document.createElement('td'), { className: isOff ? 'off' : '', textContent: `${Math.round(actual[name])}px` }),
+      );
+      return row;
+    }));
+    page.classList.toggle('marked', off > 0);
+    $('verdict').textContent = off ? `${off} values are off` : 'Everything matches';
+    action.textContent = off ? 'Fix the page' : 'Break it again';
+  };
+  action.addEventListener('click', () => { page.classList.toggle('broken'); compare(); });
+  compare();
+}
+</script>
+</body>
+</html>
