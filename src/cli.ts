@@ -24,6 +24,13 @@ const USAGE = `사용법:
     --report <파일.html>              결과를 HTML로도 저장 (두 방식 모두 가능)
   pxlint mcp                         AI가 쓰는 MCP 서버 실행 (stdio)`;
 
+process.on('uncaughtException', (error: NodeJS.ErrnoException) => {
+  // 직접 던진 오류는 이유만 보여주고, TypeError 같은 프로그램 오류는 고칠 수 있게 위치까지 남긴다.
+  if (error.code?.startsWith('ERR_PARSE_ARGS')) console.error(`${error.message}\n\n${USAGE}`);
+  else console.error(error.constructor === Error ? error.message : error);
+  process.exit(1);
+});
+
 const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
@@ -33,11 +40,14 @@ const { positionals, values } = parseArgs({
     hover: { type: 'string' },
     focus: { type: 'string' },
     report: { type: 'string' },
+    help: { type: 'boolean', short: 'h' },
   },
 });
 const [command, target, snapshotPath] = positionals;
 
-if (command === 'pull' && target) {
+if (values.help) {
+  console.log(USAGE);
+} else if (command === 'pull' && target) {
   const token = await readToken();
   if (token) console.log(await pull(target, token, DIR));
   else fail(NO_TOKEN);

@@ -93,6 +93,8 @@ interface Layer {
 }
 
 export async function checkFiles({ snapshot, map, ...options }: CheckInput): Promise<CheckResult> {
+  const absent = [snapshot, map].find((path) => path !== undefined && !existsSync(path));
+  if (absent) throw new Error(`파일이 없습니다: ${absent}`);
   const { document } = JSON.parse(await readFile(snapshot, 'utf8')) as Snapshot;
   const mapping = map ? (JSON.parse(await readFile(map, 'utf8')) as Mapping) : {};
   const size = options.viewport ?? document.absoluteBoundingBox;
@@ -121,7 +123,10 @@ export async function check(options: CheckOptions): Promise<CheckResult> {
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage({ viewport });
-    const response = await page.goto(url);
+    const response = await page.goto(url).catch((error: Error) => {
+      const [reason] = error.message.split('\n');
+      throw new Error(`화면을 열 수 없습니다. 서버가 켜져 있고 주소가 맞는지 확인하세요: ${url}\n${reason}`, { cause: error });
+    });
     if (response && !response.ok()) throw new Error(`화면을 열 수 없습니다(${response.status()}): ${url}`);
     await settle(page);
     const cdp = await page.context().newCDPSession(page);
