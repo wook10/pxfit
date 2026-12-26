@@ -67,8 +67,8 @@ function linkInPage({ tree, isFullPage }: { tree: LinkNode; isFullPage: boolean 
   };
   const elements = [...document.body.querySelectorAll('*')].filter((element) => {
     const { width, height } = rectOf(element);
-    // 화면 낭독기용 글자는 1px 상자에 숨겨 둔다.
-    return width > 1 && height > 1 && element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    // 화면 낭독기용 글자는 가로세로 1px인 상자에 숨겨 둔다. 구분선은 한쪽만 1px이다.
+    return width > 0 && height > 0 && (width > 1 || height > 1) && element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
   });
   const normalize = (text: string) => text.replace(/\s+/g, '').toLowerCase();
   const textOf = (element: Element): string => {

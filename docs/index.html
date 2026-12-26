@@ -92,7 +92,8 @@ h2 { font-size: clamp(27px, 2.4vw, 34px); font-weight: 800; line-height: 1.2; le
 .guide { display: grid; grid-template-columns: 200px minmax(0, 680px); gap: clamp(32px, 6vw, 88px); max-width: 1056px; min-height: calc(100vh - 170px); margin-inline: auto; padding: 48px clamp(20px, 5vw, 48px); font-size: 16px }
 .pages { position: sticky; top: 104px; align-self: start; flex-direction: column; align-items: stretch; gap: 0 }
 .pages a { color: var(--soft) }
-.pages a[aria-current] { color: var(--sky); font-weight: 700 }
+/* font-weight로 굵게 하면 글자 폭이 달라져 누를 때마다 움직인다. */
+.pages a[aria-current] { color: var(--sky); -webkit-text-stroke: .5px }
 .pages a:last-child { margin-top: 16px }
 /* 이미 열린 글을 다시 눌러도 맨 위에 머물게 한다. */
 article { scroll-margin-top: 100vh }
@@ -169,7 +170,7 @@ footer span { margin-right: auto }
 </div>
 
 <div class="band">
-  <p class="tally"><span>Checks a page in 2 seconds.</span> <span>Catches <span class="count" id="caught" role="img" aria-label="98"></span>% of mistakes.</span></p>
+  <p class="tally"><span>Checks a page in 2 seconds.</span> <span>Catches <span class="count" id="caught" role="img" aria-label="92"></span>% of mistakes.</span></p>
   <a href="#measured">How we measured</a>
 </div>
 
@@ -195,7 +196,7 @@ footer span { margin-right: auto }
         <button type="button" id="action"></button>
       </div>
     </div>
-    <p class="fine">This example is measured by a script on this page. pxlint does the same for every element you link to a Figma layer. Its messages are in Korean for now.</p>
+    <p class="fine">This example is measured by a script on this page. pxlint does the same for every Figma layer it finds on your page. Its messages are in Korean for now.</p>
   </section>
 
 </div>
@@ -225,18 +226,18 @@ npx playwright install chromium</code></pre>
 <pre><code>npx pxlint pull "&lt;link to the frame&gt;"
 npx pxlint spec</code></pre>
       </section>
-      <section id="link">
-        <h2>Link elements to layers</h2>
-        <p>Tell pxlint which element is which layer. If you can’t touch the markup, a mapping file does the same job.</p>
-<pre><code>&lt;aside data-figma-id="1:2"&gt;
-  &lt;button data-figma-id="1:3 1:4"&gt;Save&lt;/button&gt;
-&lt;/aside&gt;</code></pre>
-      </section>
       <section id="check">
         <h2>Check your page</h2>
         <p>The command fails if anything is off, so you can run it in CI. The report shows each mistake on a picture of your page.</p>
 <pre><code>npx pxlint check http://localhost:3000 \
   pxlint/&lt;design&gt;.json --report pxlint/report.html</code></pre>
+      </section>
+      <section id="link">
+        <h2>Link what it can’t find</h2>
+        <p>pxlint finds the element for each layer by its text, size and position. If it can’t find one, or picks the wrong one, put the layer ID on the right element. If you can’t touch the markup, a mapping file does the same job.</p>
+<pre><code>&lt;aside data-figma-id="1:2"&gt;
+  &lt;button data-figma-id="1:3 1:4"&gt;Save&lt;/button&gt;
+&lt;/aside&gt;</code></pre>
       </section>
       <a class="next" href="#ai">Next: Use it with AI</a>
     </article>
@@ -260,7 +261,7 @@ npx pxlint spec</code></pre>
 
     <article id="compared" hidden>
       <h1>What it compares</h1>
-      <p>pxlint measures each element you linked and compares it with its Figma layer.</p>
+      <p>pxlint finds the element for each Figma layer, measures it, and compares the two.</p>
       <section id="rules">
         <h2>What has to line up</h2>
         <table>
@@ -286,11 +287,11 @@ npx pxlint spec</code></pre>
       <p>The numbers on the front page come from six saved screens of a real app.</p>
       <section id="speed">
         <h2>Speed</h2>
-        <p>We ran the whole pxlint command on each screen, starting the browser included. It compared 7,644 values in 12.4 seconds, about two seconds a screen. Your time depends on your screens and your computer.</p>
+        <p>We ran the whole pxlint command on each screen, starting the browser included, with no layers linked by hand. It compared 7,858 values in 11 seconds, about two seconds a screen. Your time depends on your screens and your computer.</p>
       </section>
       <section id="accuracy">
         <h2>Mistakes caught</h2>
-        <p>We planted 144 small mistakes in those screens, one at a time: a box moved by 1px, text moved by 2px, a wrong color, a wrong corner. pxlint caught 141 of them.</p>
+        <p>We planted 144 small mistakes in those screens, one at a time: a box moved by 1px, text moved by 2px, a wrong color, a wrong corner. With no layers linked by hand, pxlint caught 132 of them. Eight of the 12 it missed were on elements it couldn’t find by itself. With those linked, it caught 140.</p>
         <p>We haven’t measured how often pxlint raises a false alarm.</p>
       </section>
     </article>
@@ -328,12 +329,12 @@ npx pxlint spec</code></pre>
     }
   };
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    show(98);
+    show(92);
   } else {
     const start = performance.now();
     const tick = () => {
       const done = Math.min(1, (performance.now() - start) / 2000);
-      show(98 * (1 - (1 - done) ** 3));
+      show(92 * (1 - (1 - done) ** 3));
       if (done < 1) requestAnimationFrame(tick);
     };
     tick();

@@ -1,6 +1,6 @@
 {
   "name": "@wook10-dev/pxlint",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Compare Figma designs with what the browser actually renders, element by element.",
   "keywords": [
     "figma",
