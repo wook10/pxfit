@@ -27,6 +27,7 @@
   --mono: 'Atkinson Hyperlegible Mono', Consolas, monospace;
 }
 * { box-sizing: border-box; min-width: 0 }
+[hidden] { display: none !important }
 html { scroll-behavior: smooth; scroll-padding-top: 72px }
 body { margin: 0; background: var(--night); color: #eceef1; font: 17px/1.6 'Atkinson Hyperlegible Next', Verdana, sans-serif; overflow-x: clip }
 h1, h2, h3, p, pre, ol, ul, table { margin: 0; padding: 0 }
@@ -39,12 +40,15 @@ pre { overflow-x: auto; padding: 16px 20px; border-radius: 8px; background: var(
 pre code { font-size: 1em; overflow-wrap: normal }
 
 .bar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 24px; height: 56px; padding-inline: clamp(16px, 2.5vw, 32px); border-bottom: 1px solid var(--line); background: var(--night) }
-.logo { margin-right: auto; padding-block: 8px; font-size: 20px; font-weight: 700; text-decoration: none }
+.logo { padding-block: 8px; font-size: 20px; font-weight: 700; text-decoration: none }
+.find { display: flex; align-items: center; gap: 9px; min-height: 40px; margin-right: auto; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--soft); font: inherit; font-size: 15px; cursor: pointer }
+.find:hover { color: inherit }
+kbd { margin-left: 14px; font: inherit; font-size: 13px }
 nav { display: flex; align-items: center; gap: 24px }
 nav a { display: flex; align-items: center; min-height: 44px; font-size: 15px; text-decoration: none }
 nav a:hover { color: var(--sky) }
 .hero { padding: clamp(72px, 9vw, 116px) 16px clamp(64px, 7.5vw, 96px); text-align: center }
-h1 { width: fit-content; margin-inline: auto; padding-bottom: .1em; background: linear-gradient(100deg, #4a7dff 10%, #45d0ee 90%); background-clip: text; color: transparent; font-size: clamp(44px, 5.6vw, 78px); font-weight: 800; line-height: 1.2; letter-spacing: -.03em; text-wrap: balance }
+.hero h1 { width: fit-content; margin-inline: auto; padding-bottom: .1em; background: linear-gradient(100deg, #4a7dff 10%, #45d0ee 90%); background-clip: text; color: transparent; font-size: clamp(44px, 5.6vw, 78px); font-weight: 800; line-height: 1.2; letter-spacing: -.03em; text-wrap: balance }
 .pitch { max-width: 34em; margin: 20px auto 0; color: var(--soft); font-size: clamp(18px, 1.6vw, 21px); text-wrap: balance }
 .go { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin-top: 36px }
 .go a, .result button { display: inline-flex; align-items: center; gap: 9px; min-height: 44px; padding: 0 20px; border: 0; border-radius: 8px; background: var(--panel); color: inherit; font: inherit; font-size: 16px; font-weight: 700; text-decoration: none; cursor: pointer }
@@ -56,18 +60,17 @@ h1 { width: fit-content; margin-inline: auto; padding-bottom: .1em; background: 
 .tally { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 .3em; font-size: 20px; font-weight: 700; line-height: 1.5 }
 .tally > span { display: flex; white-space: pre }
 .count { display: flex; justify-content: flex-end; width: 2ch; color: var(--sky) }
-.digit[hidden] { display: none }
 .digit { width: 1ch; height: 1.5em; overflow: hidden }
 .digit span { display: block; white-space: pre-line; text-align: center }
 .points { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px clamp(32px, 6vw, 76px); max-width: 960px; margin-inline: auto; padding: 72px 0 40px }
 .points h2 { font-size: 21px; line-height: 1.3; letter-spacing: -.01em }
 .points p { font-size: 16px }
 
-main { padding-inline: clamp(20px, 5vw, 48px) }
-section { padding-block: clamp(40px, 5vw, 64px) }
-section > * { max-width: 960px; margin-inline: auto }
+.body { padding-inline: clamp(20px, 5vw, 48px) }
+#example { padding-block: 40px 64px }
+#example > * { max-width: 960px; margin-inline: auto }
 h2 { font-size: clamp(27px, 2.4vw, 34px); font-weight: 800; line-height: 1.2; letter-spacing: -.02em; text-wrap: balance }
-h2 + p { margin-top: 10px; color: var(--soft); font-size: 17px }
+#example h2 + p, .points p { margin-top: 10px; color: var(--soft) }
 .stage { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; margin-top: 36px }
 .stage figure { display: grid; grid-template-rows: auto 1fr; gap: 12px; margin: 0 }
 .ui { padding: 24px 22px 28px; border-radius: 8px; background: #fff; color: #000 }
@@ -86,50 +89,73 @@ h2 + p { margin-top: 10px; color: var(--soft); font-size: 17px }
 .result button { align-self: start; margin-top: auto }
 .fine { margin-top: 28px; color: var(--soft); font-size: 16px }
 
-.wide { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 9fr); gap: 24px 48px }
+.guide { display: grid; grid-template-columns: 200px minmax(0, 680px); gap: clamp(32px, 6vw, 88px); max-width: 1056px; min-height: calc(100vh - 170px); margin-inline: auto; padding: 48px clamp(20px, 5vw, 48px); font-size: 16px }
+.pages { position: sticky; top: 104px; align-self: start; flex-direction: column; align-items: stretch; gap: 0 }
+.pages a { color: var(--soft) }
+.pages a[aria-current] { color: var(--sky); font-weight: 700 }
+.pages a:last-child { margin-top: 16px }
+article h1 { font-size: 34px; font-weight: 800; line-height: 1.2; letter-spacing: -.02em }
+article h1 + p { margin-top: 10px; color: var(--soft); font-size: 17px }
+article section { padding-top: 40px }
+article h2 { font-size: 22px; letter-spacing: -.01em }
+article h2 ~ * { margin-top: 12px }
+.next { display: inline-block; margin-top: 48px; padding-block: 10px; color: var(--sky) }
+
+dialog { width: min(600px, calc(100vw - 32px)); max-height: min(560px, calc(100vh - 96px)); margin-top: 72px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--night); color: inherit; font-size: 16px }
+dialog::backdrop { background: rgb(0 0 0 / .6) }
+#query { width: 100%; min-height: 48px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; font: inherit }
+#query:focus-visible { outline: 2px solid var(--sky); outline-offset: -1px }
+#query::placeholder { color: var(--soft) }
+#found { padding: 12px 14px 4px; color: var(--soft); font-size: 14px }
+#results { list-style: none }
+#results li { margin: 0; padding: 0 }
+#results a { display: block; padding: 10px 14px; border-radius: 8px; line-height: 1.45; text-decoration: none }
+#results a:hover, #results a:focus-visible, #results a.first { outline: 0; background: var(--panel) }
+#results a:focus-visible { box-shadow: inset 0 0 0 2px var(--sky) }
+#results:focus-within a.first:not(:focus-visible) { background: none }
+#results b { display: block }
+#results span { display: block; overflow: hidden; color: var(--soft); font-size: 14px; text-overflow: ellipsis; white-space: nowrap }
+mark { background: none; color: var(--sky) }
 table { width: 100%; border-collapse: collapse; line-height: 1.45 }
 th, td { padding: 13px 24px 13px 0; text-align: left; vertical-align: top }
 thead th { padding-top: 0; color: var(--soft); font-weight: 400 }
 tbody th { width: 36% }
-tbody tr.no { color: var(--soft) }
-ol { padding-left: 1.3em }
-li { padding-left: 8px }
-li + li { margin-top: 32px }
-li::marker { font-weight: 700 }
-li pre { margin-top: 14px }
-.prose p + p { margin-top: 18px }
-.soft { color: var(--soft) }
-.need { margin-bottom: 32px }
-.ask p + pre, .ask pre + p { margin-top: 16px }
-footer { display: flex; flex-wrap: wrap; gap: 4px 28px; margin-top: 40px; padding: 24px clamp(16px, 2.5vw, 32px); border-top: 1px solid var(--line); color: var(--soft); font-size: 15px }
+footer { display: flex; flex-wrap: wrap; gap: 4px 28px; padding: 24px clamp(16px, 2.5vw, 32px); border-top: 1px solid var(--line); color: var(--soft); font-size: 15px }
 footer span { margin-right: auto }
 
 @media (max-width: 900px) {
-  .wide { grid-template-columns: minmax(0, 1fr) }
+  .guide { grid-template-columns: minmax(0, 1fr); padding-top: 24px }
+  .pages { position: static; flex-flow: row wrap; gap: 0 20px }
+  .pages a:last-child { margin-top: 0 }
   .stage { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .result { grid-column: 1 / -1; margin-top: 0 }
 }
 @media (max-width: 560px) {
-  h1 { font-size: 10.4vw }
+  .hero h1 { font-size: 10.4vw }
   .points { grid-template-columns: minmax(0, 1fr); padding-top: 48px }
   .stage { gap: 24px 12px }
   .ui { padding: 20px 14px 24px }
   .ui h3 { font-size: 20px }
   .ui p { font-size: 14px }
-  table { font-size: 16px }
+  .bar, nav { gap: 16px }
+  .find { justify-content: center; width: 44px; min-height: 44px; padding: 0 }
+  .find span { position: absolute; clip-path: inset(50%) }
+  kbd { display: none }
 }
 </style>
 </head>
 <body>
 <header class="bar">
   <a class="logo" href="#top">pxlint</a>
+  <button class="find" type="button" id="find" aria-keyshortcuts="Control+K Meta+K"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="m10.6 10.6 3.4 3.4"/></svg><span>Search</span><kbd id="key">Ctrl K</kbd></button>
   <nav aria-label="Main">
-    <a href="https://github.com/wook10/pxlint#readme">Manual (Korean)</a>
+    <a href="#start">Guide</a>
     <a href="https://www.npmjs.com/package/@wook10-dev/pxlint">npm</a>
     <a href="https://github.com/wook10/pxlint" aria-label="GitHub"><svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></a>
   </nav>
 </header>
 
+<main id="home">
 <div class="hero" id="top">
   <h1>Lint your page<br>against the design</h1>
   <p class="pitch">pxlint measures your page in a real browser and fails when it doesn’t match your Figma design.</p>
@@ -145,7 +171,7 @@ footer span { margin-right: auto }
   <a href="#measured">How we measured</a>
 </div>
 
-<main>
+<div class="body">
   <div class="points">
     <div><h2>Exact</h2><p>Compares size, spacing, font, color, corners and shadow. Boxes have to sit within 0.5px.</p></div>
     <div><h2>Automatic</h2><p>One command, about two seconds a page. Run it in CI and a mismatch stops the build.</p></div>
@@ -170,63 +196,110 @@ footer span { margin-right: auto }
     <p class="fine">This example is measured by a script on this page. pxlint does the same for every element you link to a Figma layer. Its messages are in Korean for now.</p>
   </section>
 
-  <section>
-    <div class="wide"><h2>What has to line up</h2>
-    <table>
-    <thead><tr><th scope="col">Compared</th><th scope="col">Passes when</th></tr></thead>
-    <tbody>
+</div>
+</main>
+
+<div class="guide" id="guide" hidden>
+  <nav class="pages" aria-label="Guide">
+    <a href="#start">Get started</a>
+    <a href="#ai">Use it with AI</a>
+    <a href="#compared">What it compares</a>
+    <a href="#measured">How we measured</a>
+    <a href="https://github.com/wook10/pxlint#readme">Full manual (Korean)</a>
+  </nav>
+  <main>
+    <article id="start">
+      <h1>Get started</h1>
+      <p>Install pxlint, save a Figma frame, and compare your page with it.</p>
+      <section id="install">
+        <h2>Install</h2>
+        <p>You need Node.js 22.18 or later.</p>
+<pre><code>npm install --save-dev @wook10-dev/pxlint
+npx playwright install chromium</code></pre>
+      </section>
+      <section id="save">
+        <h2>Save the design</h2>
+        <p>Put a Figma token in <code>.env</code> as <code>FIGMA_TOKEN</code>, and keep that file out of git. Then save the frame you’re building and write out its layer IDs.</p>
+<pre><code>npx pxlint pull "&lt;link to the frame&gt;"
+npx pxlint spec</code></pre>
+      </section>
+      <section id="link">
+        <h2>Link elements to layers</h2>
+        <p>Tell pxlint which element is which layer. If you can’t touch the markup, a mapping file does the same job.</p>
+<pre><code>&lt;aside data-figma-id="1:2"&gt;
+  &lt;button data-figma-id="1:3 1:4"&gt;Save&lt;/button&gt;
+&lt;/aside&gt;</code></pre>
+      </section>
+      <section id="check">
+        <h2>Check your page</h2>
+        <p>The command fails if anything is off, so you can run it in CI. The report shows each mistake on a picture of your page.</p>
+<pre><code>npx pxlint check http://localhost:3000 \
+  pxlint/&lt;design&gt;.json --report pxlint/report.html</code></pre>
+      </section>
+      <a class="next" href="#ai">Next: Use it with AI</a>
+    </article>
+
+    <article id="ai" hidden>
+      <h1>Use it with AI</h1>
+      <p>pxlint is also an MCP server, so your assistant can check its own work and fix it.</p>
+      <section id="connect">
+        <h2>Connect it</h2>
+        <p>In Claude Code, run this once:</p>
+<pre><code>claude mcp add pxlint -- \
+  node node_modules/@wook10-dev/pxlint/dist/cli.js mcp</code></pre>
+      </section>
+      <section id="ask">
+        <h2>Ask for a check</h2>
+        <p>Start your dev server and ask. The token stays in <code>.env</code>, not in the chat.</p>
+<pre style="white-space:pre-wrap"><code>Use pxlint to compare http://localhost:3000 with &lt;link to the frame&gt; and fix it until it passes.</code></pre>
+      </section>
+      <a class="next" href="#compared">Next: What it compares</a>
+    </article>
+
+    <article id="compared" hidden>
+      <h1>What it compares</h1>
+      <p>pxlint measures each element you linked and compares it with its Figma layer.</p>
+      <section id="rules">
+        <h2>What has to line up</h2>
+        <table>
+          <thead><tr><th scope="col">Compared</th><th scope="col">Passes when</th></tr></thead>
+          <tbody>
       <tr><th scope="row">Position, size, gaps</th><td>Within 0.5px. Text gets a little more: 2px in width if it sizes itself, and 1px up or down if it sits on a shared baseline.</td></tr>
       <tr><th scope="row">Font, weight, line height, letter spacing</th><td>The same.</td></tr>
       <tr><th scope="row">Colors, borders, corners, shadows</th><td>The same.</td></tr>
       <tr><th scope="row">Icons</th><td>No more than 1% of the pixels differ.</td></tr>
       <tr><th scope="row">Hover and focus</th><td>The same rules. CSS states only, not ones made with JavaScript.</td></tr>
-      <tr class="no"><th scope="row">Images and gradients</th><td>Not compared. pxlint lists them for you to look at.</td></tr>
-      <tr class="no"><th scope="row">Pages behind a login</th><td>Can’t be opened yet.</td></tr>
-    </tbody>
-  </table></div>
-  </section>
+          </tbody>
+        </table>
+      </section>
+      <section id="limits">
+        <h2>What it leaves out</h2>
+        <p>Images and gradients aren’t compared. pxlint lists them for you to look at. Pages behind a login can’t be opened yet.</p>
+      </section>
+      <a class="next" href="#measured">Next: How we measured</a>
+    </article>
 
-  <section id="start">
-    <div class="wide"><h2>Check your own page</h2>
-    <div>
-<p class="need">You need Node.js 22.18 or later.</p>
-<pre class="need"><code>npm install --save-dev @wook10-dev/pxlint
-npx playwright install chromium</code></pre>
-    <ol>
-    <li>Put a Figma token in <code>.env</code> as <code>FIGMA_TOKEN</code>, and keep that file out of git. Then save the frame you’re building and write out its layer IDs.
-<pre><code>npx pxlint pull "&lt;link to the frame&gt;"
-npx pxlint spec</code></pre></li>
-    <li>Tell pxlint which element is which layer. If you can’t touch the markup, a mapping file does the same job.
-<pre><code>&lt;aside data-figma-id="1:2"&gt;
-  &lt;button data-figma-id="1:3 1:4"&gt;Save&lt;/button&gt;
-&lt;/aside&gt;</code></pre></li>
-    <li>Compare. The command fails if anything is off, so you can run it in CI. The report shows each mistake on a picture of your page.
-<pre><code>npx pxlint check http://localhost:3000 \
-  pxlint/&lt;design&gt;.json --report pxlint/report.html</code></pre></li>
-  </ol>
-    </div></div>
-  </section>
+    <article id="measured" hidden>
+      <h1>How we measured</h1>
+      <p>The numbers on the front page come from six saved screens of a real app.</p>
+      <section id="speed">
+        <h2>Speed</h2>
+        <p>We ran the whole pxlint command on each screen, starting the browser included. It compared 7,644 values in 12.4 seconds, about two seconds a screen. Your time depends on your screens and your computer.</p>
+      </section>
+      <section id="accuracy">
+        <h2>Mistakes caught</h2>
+        <p>We planted 144 small mistakes in those screens, one at a time: a box moved by 1px, text moved by 2px, a wrong color, a wrong corner. pxlint caught 141 of them.</p>
+        <p>We haven’t measured how often pxlint raises a false alarm.</p>
+      </section>
+    </article>
+  </main>
+</div>
 
-  <section class="ask">
-    <div class="wide"><h2>Or hand it to your AI assistant</h2>
-    <div>
-      <p>pxlint is also an MCP server. In Claude Code, connect it once:</p>
-<pre><code>claude mcp add pxlint -- \
-  node node_modules/@wook10-dev/pxlint/dist/cli.js mcp</code></pre>
-      <p>Then start your dev server and ask. The token stays in <code>.env</code>, not in the chat.</p>
-<pre style="white-space:pre-wrap"><code>Use pxlint to compare http://localhost:3000 with &lt;link to the frame&gt; and fix it until it passes.</code></pre>
-    </div></div>
-  </section>
-
-  <section id="measured">
-    <div class="wide"><h2>How we measured</h2>
-    <div class="prose">
-      <p>We saved six screens of a real app and ran the whole pxlint command on each, starting the browser included. It compared 7,644 values in 12.4 seconds, about two seconds a screen.</p>
-      <p>Then we planted 144 small mistakes in those screens, one at a time: a box moved by 1px, text moved by 2px, a wrong color, a wrong corner. pxlint caught 141 of them.</p>
-      <p class="soft">Your time depends on your screens and your computer. We haven’t measured how often pxlint raises a false alarm.</p>
-    </div></div>
-  </section>
-</main>
+<dialog id="search" aria-label="Search the guide">
+  <input type="search" id="query" placeholder="Search the guide" aria-label="Search the guide" autocomplete="off" spellcheck="false">
+  <p id="found" role="status"></p>
+  <ul id="results"></ul>
+</dialog>
 
 <footer>
   <span>MIT license</span>
@@ -293,7 +366,88 @@ npx pxlint spec</code></pre></li>
     action.textContent = off ? 'Fix the page' : 'Break it again';
   };
   action.addEventListener('click', () => { page.classList.toggle('broken'); compare(); });
-  compare();
+
+  const [home, guide, search, query, results] = ['home', 'guide', 'search', 'query', 'results'].map($);
+  const articles = [...guide.querySelectorAll('article')];
+  const title = document.title;
+  const route = () => {
+    const target = $(location.hash.slice(1));
+    const article = target?.closest('article');
+    home.hidden = Boolean(article);
+    guide.hidden = !article;
+    for (const each of articles) each.hidden = each !== article;
+    for (const link of guide.querySelectorAll('.pages a')) link.ariaCurrent = link.hash === `#${article?.id}` ? 'page' : null;
+    document.title = article ? `${article.querySelector('h1').textContent} - pxlint` : title;
+    if (article) {
+      if (target === article) scrollTo({ top: 0, behavior: 'instant' });
+      else target.scrollIntoView({ behavior: 'instant' });
+    } else {
+      compare();
+      target?.scrollIntoView();
+    }
+  };
+  addEventListener('hashchange', route);
+  route();
+
+  const entries = [...guide.querySelectorAll('article section')].map((section) => {
+    const [heading, ...rest] = section.children;
+    return {
+      id: section.id,
+      name: `${section.closest('article').querySelector('h1').textContent}: ${heading.textContent}`,
+      text: rest.map((element) => (element.tagName === 'TABLE' ? [...element.querySelectorAll('th, td')] : [element]).map((part) => part.textContent).join(' ')).join(' ').replace(/\s+/g, ' ').trim(),
+    };
+  });
+  const highlight = (element, text, words) => {
+    const pattern = words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+    element.append(...(pattern ? text.split(new RegExp(`(${pattern})`, 'i')).map((part, i) => (i % 2 ? Object.assign(document.createElement('mark'), { textContent: part }) : part)) : [text]));
+    return element;
+  };
+  const find = () => {
+    const words = query.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const matches = entries
+      .filter(({ name, text }) => words.every((word) => `${name} ${text}`.toLowerCase().includes(word)))
+      .sort((a, b) => words.every((word) => b.name.toLowerCase().includes(word)) - words.every((word) => a.name.toLowerCase().includes(word)));
+    results.replaceChildren(...matches.map(({ id, name, text }, i) => {
+      const at = Math.max(0, ...words.map((word) => text.toLowerCase().indexOf(word)));
+      const from = at < 40 ? 0 : text.indexOf(' ', at - 30) + 1;
+      const link = Object.assign(document.createElement('a'), { href: `#${id}`, className: i ? '' : 'first' });
+      link.append(highlight(document.createElement('b'), name, words), highlight(document.createElement('span'), (from ? '…' : '') + text.slice(from), words));
+      const item = document.createElement('li');
+      item.append(link);
+      return item;
+    }));
+    $('found').textContent = matches.length ? (words.length ? `${matches.length} found` : 'Everything in the guide') : `Nothing matches “${query.value.trim()}”. Try a shorter word.`;
+  };
+  const open = () => {
+    if (search.open) return;
+    query.value = '';
+    find();
+    search.showModal();
+    query.focus();
+  };
+  if (/Mac|iPhone|iPad/.test(navigator.platform)) $('key').textContent = '⌘ K';
+  $('find').addEventListener('click', open);
+  addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      open();
+    }
+  });
+  query.addEventListener('input', find);
+  search.addEventListener('keydown', (event) => {
+    const links = [...results.querySelectorAll('a')];
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (step) {
+      event.preventDefault();
+      const next = links.indexOf(document.activeElement) + step;
+      (next < 0 ? query : links[Math.min(next, links.length - 1)] ?? query).focus();
+    } else if (event.key === 'Enter' && !event.isComposing && document.activeElement === query) {
+      links[0]?.click();
+    }
+  });
+  search.addEventListener('click', (event) => {
+    if (event.target === search || event.target.closest('a')) search.close();
+  });
 }
 </script>
 </body>
