@@ -44,6 +44,7 @@ export interface FigmaNode {
   type: string;
   visible?: boolean;
   isMask?: boolean;
+  clipsContent?: boolean;
   children?: FigmaNode[];
   absoluteBoundingBox?: { x: number; y: number; width: number; height: number } | null;
   rotation?: number;

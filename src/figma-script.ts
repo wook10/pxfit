@@ -79,6 +79,7 @@ const readNode = (node) => {
   const out = { id, name, type };
   out.absoluteBoundingBox = box && { x: round(box.x), y: round(box.y), width: round(box.width), height: round(box.height) };
   if (node.isMask) out.isMask = true;
+  if (node.clipsContent === false) out.clipsContent = false;
   if (node.rotation) out.rotation = node.rotation;
   if (node.opacity !== undefined && node.opacity !== 1) out.opacity = node.opacity;
   if (node.blendMode && !['PASS_THROUGH', 'NORMAL'].includes(node.blendMode)) out.blendMode = node.blendMode;
