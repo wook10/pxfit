@@ -6,6 +6,8 @@ import { isRGBA, type Leaf } from './spec.ts';
 export interface Fix {
   layer: string;
   selector: string;
+  /** 자동으로 찾은 요소면 true. 요소가 맞는지 확인하고 고친다. */
+  autoLinked?: true;
   /** 고칠 CSS 속성. 위치와 간격처럼 속성 하나로 정해지지 않으면 무엇을 잰 값인지 적는다. */
   css: string;
   expected?: string;
@@ -18,7 +20,7 @@ const ORDER = [/^selector$/, /^typography\.fontFamily$/, /^(typography|border)\.
 
 export function listFixes({ layers }: CheckResult): Fix[] {
   return layers
-    .flatMap(({ id, name, selector, origin, findings }) =>
+    .flatMap(({ id, name, selector, isAutoLinked, origin, findings }) =>
       findings
         .filter(({ status }) => status === 'fail')
         .map(({ path, design, rendered, reason }) => {
@@ -26,6 +28,7 @@ export function listFixes({ layers }: CheckResult): Fix[] {
           const fix: Fix = {
             layer: `${name} (${id})`,
             selector,
+            ...(isAutoLinked && { autoLinked: true }),
             css: cssName(path),
             expected: cssValue(path, design),
             actual: cssValue(path, rendered),

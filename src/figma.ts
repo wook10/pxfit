@@ -151,6 +151,11 @@ export function isGraphic(node: FigmaNode): boolean {
   return isShape ? paints.length > 0 : paints.some(({ color }) => !color);
 }
 
+/** 칠, 선, 그림자처럼 눈에 보이는 것이 있는 레이어인지 */
+export function isVisible({ fills, strokes, effects = [] }: FigmaNode): boolean {
+  return visiblePaints(fills).length > 0 || visiblePaints(strokes).length > 0 || effects.some(({ visible }) => visible);
+}
+
 /** 이미지나 그라데이션이 칠해진 레이어인지 */
 export function isPicture({ fills, strokes }: FigmaNode): boolean {
   return [...visiblePaints(fills), ...visiblePaints(strokes)].some(({ color }) => !color);

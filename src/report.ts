@@ -17,10 +17,10 @@ export function renderReport(result: CheckResult): string {
     lines.push('');
   }
 
-  for (const { id, name, origin, findings } of layers) {
+  for (const { id, name, selector, isAutoLinked, origin, findings } of layers) {
     const failed = findings.filter(({ status }) => status === 'fail');
     if (failed.length === 0) continue;
-    lines.push(`실패  ${name} (${id})`);
+    lines.push(`실패  ${name} (${id})${isAutoLinked ? ` [자동 연결: ${selector}]` : ''}`);
     for (const finding of failed) lines.push(`  ${describe(finding, origin)}`);
   }
 
@@ -39,9 +39,13 @@ export function renderReport(result: CheckResult): string {
 
   lines.push(
     `${VERDICTS[verdictOf(result)]}: 통과 ${counts.pass}, 실패 ${counts.fail}, 미검사 ${counts.unchecked}, 참고 ${counts.note}, ` +
-      `연결 안 된 레이어 ${unmapped.length} (빈 묶음 ${unmappedOther})`,
+      `자동 연결 ${countAutoLinked(result)}, 연결 안 된 레이어 ${unmapped.length} (빈 묶음 ${unmappedOther})`,
   );
   return lines.join('\n');
+}
+
+export function countAutoLinked({ layers }: CheckResult): number {
+  return layers.filter(({ isAutoLinked }) => isAutoLinked).length;
 }
 
 function describe({ path, design, rendered, delta, reason }: Finding, origin: string | undefined): string {

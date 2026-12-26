@@ -6,6 +6,7 @@ import { chromium, type CDPSession, type Page } from 'playwright';
 import { compareSpecs, DEFAULT_TOLERANCE, isSameColor, type Finding, type Status } from './compare.ts';
 import type { CheckInput } from './config.ts';
 import { hasLineHeight, isDrawn, isGraphic, isHugText, isPicture, isSingleLine, textRounding, toStyleSpec, type FigmaNode } from './figma.ts';
+import { linkLayers } from './link.ts';
 import { forceStates, markTexts, measure, settle, usedFonts, type Measured, type Rect, type UsedFont } from './measure.ts';
 import { comparePixels, type PixelResult, type Region } from './pixels.ts';
 import { imagePathOf, type Snapshot } from './snapshot.ts';
@@ -23,6 +24,8 @@ export interface LayerResult {
   id: string;
   name: string;
   selector: string;
+  /** 직접 연결하지 않아서 화면에서 찾아 연결했는지 */
+  isAutoLinked: boolean;
   findings: Finding[];
   /** 위치를 잰 기준 */
   origin?: string;
@@ -106,10 +109,10 @@ export async function checkFiles({ snapshot, map, ...options }: CheckInput): Pro
 }
 
 export async function check(options: CheckOptions): Promise<CheckResult> {
-  const { url, document, viewport, mapping = {}, fonts = {}, image, hover, focus } = options;
+  const { url, document, viewport, mapping: written = {}, fonts = {}, image, hover, focus } = options;
   const nodes = drawnNodes(document);
   const known = new Set(nodes.map(({ id }) => id));
-  const unknown = Object.keys(mapping).filter((id) => !known.has(id));
+  const unknown = Object.keys(written).filter((id) => !known.has(id));
   if (unknown.length > 0) throw new Error(`시안에 없거나 숨겨진 레이어가 연결되어 있습니다: ${unknown.join(', ')}`);
   const missing = [hover, focus].filter((id) => id !== undefined && !known.has(id));
   if (missing.length > 0) throw new Error(`hover나 focus로 볼 레이어가 시안에 없거나 숨겨져 있습니다: ${missing.join(', ')}`);
@@ -129,6 +132,9 @@ export async function check(options: CheckOptions): Promise<CheckResult> {
     });
     if (response && !response.ok()) throw new Error(`화면을 열 수 없습니다(${response.status()}): ${url}`);
     await settle(page);
+    const autoLinks = await findLinks(page, document, written, viewport.width);
+    const mapping = { ...written };
+    for (const [id, selector] of Object.entries(autoLinks)) mapping[id] = { ...entryOf(written, id), selector };
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('DOM.enable');
     await cdp.send('CSS.enable');
@@ -154,7 +160,12 @@ export async function check(options: CheckOptions): Promise<CheckResult> {
       ...excluded.map((id): [string, Finding] => [id, { path: 'pixels', status: 'note', reason: '이미지나 그라데이션은 비교하지 않음' }]),
       ...[...results].map(([id, result]): [string, Finding] => [id, pixelFinding(result)]),
     ]);
-    return { ...compareTree(document, mapping, fonts, matches, pixels), images: { rendered, design: image } };
+    const { layers, ...result } = compareTree(document, mapping, fonts, matches, pixels);
+    return {
+      ...result,
+      layers: layers.map((layer) => ({ ...layer, isAutoLinked: layer.id in autoLinks })),
+      images: { rendered, design: image },
+    };
   } finally {
     await browser.close();
   }
@@ -175,6 +186,15 @@ function entryOf(mapping: Mapping, id: string): MappingEntry {
 
 function selectorOf(mapping: Mapping, id: string): string {
   return entryOf(mapping, id).selector ?? `[data-figma-id~=${JSON.stringify(id)}]`;
+}
+
+function findLinks(page: Page, root: FigmaNode, mapping: Mapping, viewportWidth: number): Promise<Record<string, string>> {
+  const entries = Object.keys(mapping).map((id) => ({ id, ...entryOf(mapping, id) }));
+  return linkLayers(page, root, {
+    selectors: Object.fromEntries(entries.flatMap(({ id, selector }) => (selector ? [[id, selector]] : []))),
+    skipped: new Set(entries.filter(({ skip }) => typeof skip === 'string').map(({ id }) => id)),
+    isFullPage: Math.round(root.absoluteBoundingBox?.width ?? 0) === viewportWidth,
+  });
 }
 
 async function stateSelector(page: Page, mapping: Mapping, id: string): Promise<string> {
@@ -246,20 +266,23 @@ function pixelFinding(result: PixelResult | string): Finding {
   return { path, status: 'fail', reason: `그림이 ${((different / total) * 100).toFixed(1)}% 다름` };
 }
 
+type Compared = Omit<CheckResult, 'images' | 'layers'> & { layers: Omit<LayerResult, 'isAutoLinked'>[] };
+
 function compareTree(
   root: FigmaNode,
   mapping: Mapping,
   substitutes: Record<string, string>,
   matches: Map<string, Match>,
   pixels: Map<string, Finding>,
-): Omit<CheckResult, 'images'> {
+): Compared {
   const rootCount = matches.get(root.id)?.elements.length ?? 0;
   if (rootCount !== 1) {
     throw new Error(
-      `시안 전체(${root.name}, ${root.id})를 화면 요소 하나와 연결해야 위치를 잴 수 있습니다(지금 ${rootCount}개 연결됨)`,
+      `시안 전체(${root.name}, ${root.id})를 화면 요소 하나와 연결해야 위치를 잴 수 있습니다(지금 ${rootCount}개 연결됨)` +
+        (rootCount === 0 ? '. 화면에서 찾지 못했으니 주소와 직접 적은 셀렉터가 맞는지 확인하세요' : ''),
     );
   }
-  const result: Omit<CheckResult, 'images'> = { counts: { pass: 0, fail: 0, unchecked: 0, note: 0 }, layers: [], unmapped: [], unmappedOther: 0 };
+  const result: Compared = { counts: { pass: 0, fail: 0, unchecked: 0, note: 0 }, layers: [], unmapped: [], unmappedOther: 0 };
 
   const boxesOf = groupBoxes(root, matches);
   const layers = new Map(
