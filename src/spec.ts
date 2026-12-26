@@ -50,6 +50,8 @@ export interface StyleSpec {
   hugsText?: boolean;
   /** 읽었지만 이 형식으로 표현할 수 없는 값. 경로 → 이유 (예: "fill.background" → "그라데이션") */
   unsupported?: Record<string, string>;
+  /** 일부러 비교하지 않는 값. 경로 → 이유 */
+  excluded?: Record<string, string>;
   /** 피그마가 시안 값을 반올림해서 생긴 오차. 경로 → 더 허용할 px */
   slack?: Record<string, number>;
 }
@@ -61,7 +63,7 @@ export function isRGBA(value: unknown): value is RGBA {
 }
 
 /** 값마다 "shadow.0.blur" 같은 경로를 붙여 펼친다. */
-export function flattenSpec({ hugsText, unsupported, slack, ...styles }: StyleSpec): Map<string, Leaf> {
+export function flattenSpec({ hugsText, unsupported, excluded, slack, ...styles }: StyleSpec): Map<string, Leaf> {
   const leaves = new Map<string, Leaf>();
   const walk = (value: unknown, path: string) => {
     if (typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean' || isRGBA(value)) {

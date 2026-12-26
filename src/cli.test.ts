@@ -33,7 +33,7 @@ describe('설정 파일로 check', () => {
       { url: page(60), snapshot: 'pc.json' },
       { url: page(60), snapshot: 'mobile.json' },
     ]);
-    assert.match(stdout, /전체 화면 2개: 통과 2, 실패 0/);
+    assert.match(stdout, /전체 화면 2개: 통과 2, 확인 필요 0, 실패 0/);
     assert.equal(status, 0);
   });
 
@@ -45,7 +45,7 @@ describe('설정 파일로 check', () => {
     ]);
     assert.match(stdout, /검사하지 못함.*none\.json/);
     assert.match(stdout, /box\.height: 시안 60, 화면 64/);
-    assert.match(stdout, /전체 화면 3개: 통과 1, 실패 2/);
+    assert.match(stdout, /전체 화면 3개: 통과 1, 확인 필요 0, 실패 2/);
     assert.equal(status, 1);
   });
 
@@ -62,7 +62,7 @@ describe('설정 파일로 check', () => {
     const html = await readFile(join(dir, 'out/report.html'), 'utf8');
     assert.equal(status, 1);
     assert.match(stdout, /리포트: out\/report\.html/);
-    assert.match(html, /화면 3개 중 통과 0, 실패 3/);
+    assert.match(html, /화면 3개 중 통과 0, 확인 필요 0, 실패 3/);
     assert.match(html, /<code>box\.height<\/code><td>60<td>64<td>\+4/);
     assert.match(html, /검사하지 못함\..*0개 연결됨/);
     assert.match(html, /--rendered:url\(data:image\/png;base64,iVBOR/);

@@ -1,6 +1,7 @@
 import { flattenSpec, isRGBA, type Leaf, type RGBA, type StyleSpec } from './spec.ts';
 
-export type Status = 'pass' | 'fail' | 'unchecked';
+/** unchecked는 비교하지 못해 직접 봐야 하는 값, note는 이유가 있어 비교하지 않은 값이다. */
+export type Status = 'pass' | 'fail' | 'unchecked' | 'note';
 
 export interface Tolerance {
   /** 글자, 모서리, 테두리, 그림자. 계산상 반올림만 허용한다. */
@@ -41,19 +42,27 @@ export function compareSpecs(
   const limits = { ...DEFAULT_TOLERANCE, ...tolerance };
   const designLeaves = flattenSpec(design);
   const renderedLeaves = flattenSpec(rendered);
-  const unsupported = Object.entries({ ...rendered.unsupported, ...design.unsupported });
+  const excluded = Object.entries(design.excluded ?? {});
+  const unsupported = Object.entries({ ...rendered.unsupported, ...design.unsupported }).filter(([path]) => !isUnder(path, excluded));
 
-  const findings: Finding[] = unsupported.map(([path, reason]) => ({ path, status: 'unchecked', reason }));
+  const findings: Finding[] = [
+    ...excluded.map(([path, reason]): Finding => ({ path, status: 'note', reason })),
+    ...unsupported.map(([path, reason]): Finding => ({ path, status: 'unchecked', reason })),
+  ];
   for (const path of new Set([...designLeaves.keys(), ...renderedLeaves.keys()])) {
-    if (unsupported.some(([parent]) => path === parent || path.startsWith(`${parent}.`))) continue;
+    if (isUnder(path, excluded) || isUnder(path, unsupported)) continue;
     const limit = limitFor(path, design.hugsText ?? false, limits) + (design.slack?.[path] ?? 0);
     findings.push({ path, ...compareLeaf(path, designLeaves.get(path), renderedLeaves.get(path), limit) });
   }
 
-  const counts = { pass: 0, fail: 0, unchecked: 0 };
+  const counts = { pass: 0, fail: 0, unchecked: 0, note: 0 };
   for (const { status } of findings) counts[status]++;
   const status = counts.fail > 0 ? 'fail' : counts.pass > 0 ? 'pass' : 'unchecked';
   return { status, counts, findings };
+}
+
+function isUnder(path: string, entries: [string, string][]): boolean {
+  return entries.some(([parent]) => path === parent || path.startsWith(`${parent}.`));
 }
 
 function limitFor(path: string, hugsText: boolean, limits: Tolerance): number {

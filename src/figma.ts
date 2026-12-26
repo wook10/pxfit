@@ -150,6 +150,18 @@ export function isGraphic(node: FigmaNode): boolean {
   return isShape ? paints.length > 0 : paints.some(({ color }) => !color);
 }
 
+/** 이미지나 그라데이션이 칠해진 레이어인지 */
+export function isPicture({ fills, strokes }: FigmaNode): boolean {
+  return [...visiblePaints(fills), ...visiblePaints(strokes)].some(({ color }) => !color);
+}
+
+/** 시안의 글자가 한 줄인지 */
+export function isSingleLine({ characters, absoluteBoundingBox: box, style = {} }: FigmaNode): boolean {
+  if (!box || characters?.trim().includes('\n')) return false;
+  const lineHeight = style.lineHeightPx ?? (style.fontSize ?? 0) * 1.2;
+  return Math.round(box.height / lineHeight) <= 1;
+}
+
 export function isHugText({ type, style, layoutSizingHorizontal }: FigmaNode): boolean {
   return type === 'TEXT' && (layoutSizingHorizontal === 'HUG' || style?.textAutoResize === 'WIDTH_AND_HEIGHT');
 }

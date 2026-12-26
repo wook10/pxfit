@@ -5,7 +5,8 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod';
 
-import { checkFiles, type CheckResult } from './check.ts';
+import { checkFiles, verdictOf, type CheckResult } from './check.ts';
+import type { Status } from './compare.ts';
 import { checkInput, CONFIG_PATH, DIR, snapshotInput } from './config.ts';
 import { parseFigmaUrl } from './figma.ts';
 import { readScript } from './figma-script.ts';
@@ -19,9 +20,10 @@ const INSTRUCTIONS = `피그마 시안과 브라우저에 그려진 화면의 �
 2. 화면 요소에 data-figma-id="<레이어 ID>"를 넣는다. 시안 전체에 해당하는 요소는 꼭 연결한다.
 3. check로 비교하고 fixes를 앞에서부터 고친 뒤 다시 check한다. 글꼴이나 글자 값을 고치면 뒤의 크기와 위치도 맞을 수 있다.
 4. ${CONFIG_PATH}이 있으면 배열의 항목마다 그대로 check에 넣어 모두 확인한다. PC를 고치다 모바일이 틀어질 수 있다.
-5. status가 pass이고 unmapped가 비면 끝난 것이다. unmapped와 unchecked는 검사하지 않은 것이므로 통과했다고 말하지 않는다.
+5. status가 pass면 끝난 것이다. review면 unmapped와 unchecked를 하나씩 처리한다. unmapped는 화면 요소와 연결하고, 연결이 잘못됐으면 고치고, 비교할 수 없는 것은 사용자에게 알린다. review를 통과했다고 말하지 않는다.
+notes는 이유가 있어 비교하지 않은 값이다. 이미지와 그라데이션은 비교하지 않으므로 직접 확인해야 한다고 알린다.
 hover나 focus를 넣어 검사했으면 :hover, :focus-visible 스타일을 고친다. border로 표시된 값은 outline으로 그린 선일 수 있다.
-css가 "그림"이면 아이콘, 이미지, 그라데이션이 시안 그림과 다르다는 뜻이다. SVG의 모양과 색, 이미지 파일, background를 확인한다.
+css가 "그림"이면 아이콘이 시안 그림과 다르다는 뜻이다. SVG의 모양과 색을 확인한다.
 실패를 없애려고 연결을 빼거나 skip, fonts를 쓰지 않는다. 시안과 일부러 다르게 만든 값이면 사용자에게 먼저 묻는다.`;
 
 const figmaUrl = z.url().describe('비교할 프레임을 선택하고 복사한 피그마 링크. node-id가 있어야 한다');
@@ -116,15 +118,16 @@ ${readScript(nodeId)}`);
 
 function summarize(result: CheckResult) {
   const { counts, layers, unmapped } = result;
+  const list = (wanted: Status) =>
+    layers.flatMap(({ id, name, findings }) =>
+      findings.filter(({ status }) => status === wanted).map(({ path, reason }) => ({ layer: `${name} (${id})`, path, reason })),
+    );
   return {
-    status: counts.fail > 0 ? 'fail' : 'pass',
+    status: verdictOf(result),
     counts,
     fixes: listFixes(result),
-    unchecked: layers.flatMap(({ id, name, findings }) =>
-      findings
-        .filter(({ status }) => status === 'unchecked')
-        .map(({ path, reason }) => ({ layer: `${name} (${id})`, path, reason })),
-    ),
+    unchecked: list('unchecked'),
+    notes: list('note'),
     unmapped: unmapped.map(({ id, name }) => `${name} (${id})`),
   };
 }
