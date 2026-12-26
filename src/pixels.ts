@@ -22,10 +22,14 @@ interface Input {
   /** 비교하지 않을 자리. 시안 그림 기준이다. */
   masks: Rect[];
   tolerance: number;
+  blendTolerance: number;
 }
 
 // 피그마와 크롬이 경계를 다듬는 방식이 달라 생기는 색 차이(0–255)
 const CHANNEL_TOLERANCE = 8;
+
+// 선이 픽셀을 일부만 덮을 때 두 쪽이 섞는 농도의 차이(0–255). 1.67px 선에서 28까지 벌어진다.
+const BLEND_TOLERANCE = 32;
 
 /** 시안 그림의 크기가 size와 다르면 undefined를 준다. */
 export async function comparePixels(
@@ -46,6 +50,7 @@ export async function comparePixels(
     regions,
     masks,
     tolerance: CHANNEL_TOLERANCE,
+    blendTolerance: BLEND_TOLERANCE,
   });
   await page.close();
   return new Map(results);
@@ -57,7 +62,7 @@ export function pngSize(png: Buffer): { width: number; height: number } {
 }
 
 // 브라우저 안에서 실행되므로 이 함수 밖의 값은 쓸 수 없다.
-async function compareInPage({ design, rendered, regions, masks, tolerance }: Input): Promise<[string, PixelResult][]> {
+async function compareInPage({ design, rendered, regions, masks, tolerance, blendTolerance }: Input): Promise<[string, PixelResult][]> {
   const load = async (base64: string) => {
     const image = new Image();
     image.src = `data:image/png;base64,${base64}`;
@@ -84,23 +89,48 @@ async function compareInPage({ design, rendered, regions, masks, tolerance }: In
     const a = crop(designImage, region.design);
     const b = crop(renderedImage, region.rendered);
 
-    // 경계는 1px 안에서 어긋날 수 있으므로, 상대 그림의 이웃 색 범위 안이면 같다고 본다.
-    const isNear = (from: Uint8ClampedArray, to: Uint8ClampedArray, pixel: number) => {
-      for (let channel = 0; channel < 4; channel++) {
+    const rangeAround = (image: ImageDataArray, pixel: number, channel: number) => {
+      let low = 255;
+      let high = 0;
+      for (const row of [-stride, 0, stride]) {
+        for (const column of [-1, 0, 1]) {
+          const value = image[(pixel + row + column) * 4 + channel]!;
+          low = Math.min(low, value);
+          high = Math.max(high, value);
+        }
+      }
+      return { low, high };
+    };
+    const rangeOf = (image: ImageDataArray) =>
+      [0, 1, 2, 3].map((channel) => {
         let low = 255;
         let high = 0;
-        for (const row of [-stride, 0, stride]) {
-          for (const column of [-1, 0, 1]) {
-            const value = to[(pixel + row + column) * 4 + channel]!;
-            low = Math.min(low, value);
-            high = Math.max(high, value);
-          }
+        for (let i = channel; i < image.length; i += 4) {
+          // 그림 밖을 자른 픽셀은 투명하다.
+          if (image[i - channel + 3] === 0) continue;
+          low = Math.min(low, image[i]!);
+          high = Math.max(high, image[i]!);
         }
-        const value = from[pixel * 4 + channel]!;
-        if (value < low - tolerance || value > high + tolerance) return false;
-      }
-      return true;
+        return { low, high };
+      });
+    const ranges = new Map([a, b].map((image) => [image, rangeOf(image)]));
+
+    // 선이나 도형의 경계라서 색이 섞인 픽셀인지. 온전히 칠해진 픽셀은 그림에서 가장 어둡거나 밝다.
+    const isBlended = (image: ImageDataArray, pixel: number, channel: number) => {
+      const value = image[pixel * 4 + channel]!;
+      const whole = ranges.get(image)![channel]!;
+      const { low, high } = rangeAround(image, pixel, channel);
+      return value > whole.low + tolerance && value < whole.high - tolerance && high - low > blendTolerance;
     };
+
+    // 경계는 1px 안에서 어긋날 수 있으므로, 상대 그림의 이웃 색 범위 안이면 같다고 본다.
+    const isNear = (from: ImageDataArray, to: ImageDataArray, pixel: number) =>
+      [0, 1, 2, 3].every((channel) => {
+        const { low, high } = rangeAround(to, pixel, channel);
+        const value = from[pixel * 4 + channel]!;
+        const limit = isBlended(from, pixel, channel) ? blendTolerance : tolerance;
+        return value >= low - limit && value <= high + limit;
+      });
 
     const result = { total: 0, different: 0 };
     for (let y = 0; y < height; y++) {

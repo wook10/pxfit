@@ -9,7 +9,7 @@ import { hasLineHeight, isDrawn, isGraphic, isHugText, isPicture, isSingleLine, 
 import { forceStates, markTexts, measure, settle, usedFonts, type Measured, type Rect, type UsedFont } from './measure.ts';
 import { comparePixels, type PixelResult, type Region } from './pixels.ts';
 import { imagePathOf, type Snapshot } from './snapshot.ts';
-import type { StyleSpec } from './spec.ts';
+import type { BorderSide, StyleSpec } from './spec.ts';
 
 /**
  * 레이어 ID → 셀렉터. data-figma-id를 넣을 수 없거나 같은 요소가 반복될 때 쓴다.
@@ -71,6 +71,25 @@ interface Placed {
   rendered: Rect;
   /** 화면에서 잰 세로 위치가 틀릴 수 있는 px */
   error: number;
+  /** 폭이 눈에 보이지 않는지 */
+  hidesWidth: boolean;
+  /** 칠이 없어서 안에 보이는 것으로 자리를 정한 상자인지 */
+  isHolder: boolean;
+}
+
+/** 레이어 하나에서 읽은 값. 요소 하나와 연결됐을 때만 match가 있다. */
+interface Layer {
+  design: StyleSpec;
+  match?: {
+    element: Measured;
+    rendered: StyleSpec;
+    placed?: Placed;
+    /** 안에 보이는 것이 놓인 자리로 비교할 상자인지 */
+    isTransparent: boolean;
+    isInvisible: boolean;
+    isCentered: boolean;
+    hidesWidth: boolean;
+  };
 }
 
 export async function checkFiles({ snapshot, map, ...options }: CheckInput): Promise<CheckResult> {
@@ -238,6 +257,9 @@ function compareTree(
   const result: Omit<CheckResult, 'images'> = { counts: { pass: 0, fail: 0, unchecked: 0, note: 0 }, layers: [], unmapped: [], unmappedOther: 0 };
 
   const boxesOf = groupBoxes(root, matches);
+  const layers = new Map(
+    drawnNodes(root).map((node) => [node.id, readLayer(node, root, mapping, substitutes, matches, boxesOf, pixels.get(node.id))]),
+  );
 
   const visit = (
     node: FigmaNode,
@@ -249,51 +271,36 @@ function compareTree(
   ): Placed | undefined => {
     const { selector: mapped, skip } = entryOf(mapping, node.id);
     const layer = { id: node.id, name: node.name, selector: selectorOf(mapping, node.id) };
-    const { elements = [], fonts = [] } = matches.get(node.id) ?? {};
-    const design = toStyleSpec(node, root);
+    const { elements = [] } = matches.get(node.id) ?? {};
+    const { design, match } = layers.get(node.id)!;
     design.opacity = (design.opacity ?? 1) * parentOpacity;
-    applySubstitutes(node, design, substitutes);
-    excludePictures(node, design);
     const pictureFinding = pixels.get(node.id);
-    const isPictured = pictureFinding?.status === 'pass' || pictureFinding?.status === 'fail';
+    const isPictured = isCompared(pictureFinding);
     let coversChildren = isPictured ? 'all' : (covered ?? (pictureFinding && 'graphics'));
     let placed: Placed | undefined;
 
-    const [element] = elements;
     if (typeof skip === 'string') {
       result.layers.push({ ...layer, findings: [{ path: 'layer', status: 'note', reason: skip }] });
       coversChildren = 'all';
-    } else if (element && elements.length === 1) {
-      const isInvisible = !isVisibleContent(node, design) && !pictureFinding;
-      const boxes = boxesOf.get(element.key) ?? [];
-      const isPaintedElsewhere = node.type !== 'TEXT' && mergePaints(node, design, boxes, root);
-      const isShared = node.type === 'TEXT' && boxes.length > 0;
-      const hasUnknownWidth = isShared || shrinksToLine(node, design, element);
-      const rendered = toRenderedSpec(node, design, element, fonts, isShared, hasUnknownWidth);
-      if (isPaintedElsewhere) dropPaints(rendered);
-      if (isPictured && isDrawnByCss(node, matches, element)) dropDrawnPaints(design, rendered, element);
-      if (isInvisible && isUnpainted(element)) {
-        matchPadding(node, design, rendered, element);
-        excludeHiddenRadius(node, design, rendered, element, root);
-      }
-      const isCentered = node.type === 'TEXT' && centerLine(node, design, rendered, element);
-      const designBox = design.box as Rect | undefined;
-      const renderedBox = rendered.box as Rect | undefined;
-      if (designBox && renderedBox) {
-        const error = node.type === 'TEXT' && hasLineHeight(node) ? element.textError + (isCentered ? textRounding(node) / 2 : 0) : 0;
-        placed = { node, design: designBox, rendered: renderedBox, error };
-      }
+    } else if (match) {
+      const { element, rendered, isInvisible, isCentered, hidesWidth } = match;
+      const contents = match.isTransparent && ancestor ? visibleInside(node, layers, mapping) : [];
+      const size = { width: rendered.box?.width, height: rendered.box?.height };
+      placed = match.placed && contents.length > 0 ? placeByContents(match.placed, contents) : match.placed;
+      const isHolder = placed?.isHolder ?? false;
       const origin = placed && placeRelative(design, rendered, placed, parent, ancestor, previous);
       const error = placed?.error ?? 0;
       design.slack = {
         'box.height': heightRounding(node, parent),
-        'box.x': ancestor && followsHugText(node, ancestor.node) ? HUG_TEXT_SHIFT : 0,
+        'box.x': ancestor && ((ancestor.isHolder && toStyleSpec(ancestor.node, root).hugsText) || followsHugText(node, ancestor.node)) ? HUG_TEXT_SHIFT : 0,
         'box.y': error,
-        gap: parent?.layoutMode === 'VERTICAL' ? error + (previous?.error ?? 0) : 0,
+        // CSS 자간은 마지막 글자 뒤에도 붙어서, 시안대로 만들어도 다음 레이어까지의 간격이 그만큼 달라진다.
+        gap: parent?.layoutMode === 'VERTICAL' ? error + (previous?.error ?? 0) : Math.abs(previous?.node.style?.letterSpacing ?? 0),
       };
-      if (isInvisible) excludeFlexibleSize(node, design, rendered);
+      if (isHolder) rendered.box = { ...rendered.box, ...size };
+      if (isInvisible) excludeInvisibleSize(node, design, rendered, isHolder);
       if (isCentered) for (const spec of [design, rendered]) spec.box = { ...spec.box, height: undefined };
-      if (hasUnknownWidth && !design.hugsText) for (const spec of [design, rendered]) spec.box = { ...spec.box, width: undefined };
+      if (hidesWidth) for (const spec of [design, rendered]) spec.box = { ...spec.box, width: undefined };
       design.excluded = { ...design.excluded, ...skip };
       // 그림으로 비교한 칠과 선은 수치로 비교하지 못했다고 다시 알리지 않는다.
       const isRedundant = ({ path, status }: Finding) =>
@@ -329,6 +336,91 @@ function compareTree(
 
   for (const { status } of result.layers.flatMap(({ findings }) => findings)) result.counts[status]++;
   return result;
+}
+
+function isCompared(finding: Finding | undefined): boolean {
+  return finding?.status === 'pass' || finding?.status === 'fail';
+}
+
+function readLayer(
+  node: FigmaNode,
+  root: FigmaNode,
+  mapping: Mapping,
+  substitutes: Record<string, string>,
+  matches: Map<string, Match>,
+  boxesOf: Map<number, FigmaNode[]>,
+  pictureFinding: Finding | undefined,
+): Layer {
+  const design = toStyleSpec(node, root);
+  applySubstitutes(node, design, substitutes);
+  excludePictures(node, design);
+  const { elements = [], fonts = [] } = matches.get(node.id) ?? {};
+  const [element] = elements;
+  if (!element || elements.length !== 1 || typeof entryOf(mapping, node.id).skip === 'string') return { design };
+
+  const isInvisible = !isVisibleContent(node, design) && !pictureFinding;
+  const boxes = boxesOf.get(element.key) ?? [];
+  const isPaintedElsewhere = node.type !== 'TEXT' && mergePaints(node, design, boxes, root);
+  const isShared = node.type === 'TEXT' && boxes.length > 0;
+  const hugsLine = isShared || shrinksToLine(node, design, element);
+  const hidesWidth = !design.hugsText && (hugsLine || isWholeLine(node, element));
+  const rendered = toRenderedSpec(node, design, element, fonts, { isShared, hugsLine, hidesWidth });
+  if (isPaintedElsewhere) dropPaints(rendered);
+  if (isCompared(pictureFinding) && isDrawnByCss(node, matches, element)) dropDrawnPaints(design, rendered, element);
+  if (isInvisible && isUnpainted(element)) {
+    matchPadding(node, design, rendered, element);
+    excludeHiddenRadius(node, design, rendered, element, root);
+  }
+  const isCentered = node.type === 'TEXT' && centerLine(node, design, rendered, element);
+  const designBox = design.box as Rect | undefined;
+  const renderedBox = rendered.box as Rect | undefined;
+  const lineError = hasLineHeight(node) ? element.textError + (isCentered ? textRounding(node) / 2 : 0) : 0;
+  const error = node.type === 'TEXT' ? Math.max(lineError, isOnBaseline(node, root) ? BASELINE_ROUNDING : 0) : 0;
+  const placed = designBox && renderedBox && { node, design: designBox, rendered: renderedBox, error, hidesWidth, isHolder: false };
+  const isTransparent = isInvisible && (isPaintedElsewhere || isUnpainted(element));
+  return { design, match: { element, rendered, placed, isTransparent, isInvisible, isCentered, hidesWidth } };
+}
+
+// 피그마는 밑선을 맞춘 글자의 상자만 정수 위치로 옮긴다. 글자가 그려지는 자리는 그대로다.
+const BASELINE_ROUNDING = 0.5;
+
+function isOnBaseline(node: FigmaNode, root: FigmaNode): boolean {
+  return drawnNodes(root).some(({ counterAxisAlignItems, children }) => counterAxisAlignItems === 'BASELINE' && children?.includes(node));
+}
+
+/** 안에 든 레이어 중 눈에 보이고 자리를 비교할 수 있는 가장 바깥 것들 */
+function visibleInside(node: FigmaNode, layers: Map<string, Layer>, mapping: Mapping): Placed[] {
+  return (node.children ?? []).filter(isDrawn).flatMap((child) => {
+    const { skip } = entryOf(mapping, child.id);
+    if (typeof skip === 'string' || Object.keys(skip ?? {}).some((path) => /^(box|gap)\b/.test(path))) return [];
+    const { match } = layers.get(child.id)!;
+    return match?.placed && !match.isInvisible ? [match.placed] : visibleInside(child, layers, mapping);
+  });
+}
+
+/**
+ * 칠이 없는 상자는 어디까지인지 보이지 않고, 같은 화면도 상자를 나누는 방법은 여러 가지다.
+ * 그래서 요소의 상자 대신, 안에 보이는 것들이 시안에서 벗어난 만큼 시안의 상자를 옮긴 자리로 본다.
+ */
+function placeByContents({ node, design }: Placed, contents: Placed[]): Placed {
+  const edges = (of: 'design' | 'rendered') => ({
+    left: Math.min(...contents.map((item) => item[of].x)),
+    top: Math.min(...contents.map((item) => item[of].y)),
+    right: Math.max(...contents.map((item) => item[of].x + item[of].width)),
+    bottom: Math.max(...contents.map((item) => item[of].y + item[of].height)),
+  });
+  const wanted = edges('design');
+  const actual = edges('rendered');
+  const left = actual.left - wanted.left;
+  const top = actual.top - wanted.top;
+  const rendered = {
+    x: design.x + left,
+    y: design.y + top,
+    width: design.width + actual.right - wanted.right - left,
+    height: design.height + actual.bottom - wanted.bottom - top,
+  };
+  const outermost = contents.filter(({ design: { y, height } }) => y === wanted.top || y + height === wanted.bottom);
+  return { node, design, rendered, error: Math.max(...outermost.map(({ error }) => error)), hidesWidth: true, isHolder: true };
 }
 
 /** 요소마다 연결된 CSS 상자 레이어를 바깥쪽부터 모은다. */
@@ -464,19 +556,20 @@ function excludePictures(node: FigmaNode, design: StyleSpec) {
   }
 }
 
-/** 내용이나 부모에 맞춰 정해진 크기는 디자이너가 지정한 값이 아니므로, 칠이 없는 상자에서는 달라도 실패로 치지 않는다. */
-function excludeFlexibleSize(node: FigmaNode, design: StyleSpec, rendered: StyleSpec) {
+/** 칠이 없는 상자의 크기는 안에 든 것으로 비교했거나 디자이너가 고정한 값이 아니면, 달라도 실패로 치지 않는다. */
+function excludeInvisibleSize(node: FigmaNode, design: StyleSpec, rendered: StyleSpec, isHolder: boolean) {
   const sizings = { width: node.layoutSizingHorizontal, height: node.layoutSizingVertical };
   for (const key of ['width', 'height'] as const) {
     const wanted = design.box?.[key];
     const actual = rendered.box?.[key];
-    if (sizings[key] !== 'HUG' && sizings[key] !== 'FILL') continue;
+    if (!isHolder && sizings[key] !== 'HUG' && sizings[key] !== 'FILL') continue;
     const limit = key === 'width' && design.hugsText ? DEFAULT_TOLERANCE.hugTextWidth : DEFAULT_TOLERANCE.geometry;
     if (wanted === undefined || actual === undefined || Math.abs(wanted - actual) <= limit) continue;
     const px = (value: number) => `${Math.round(value * 100) / 100}px`;
+    const reason = isHolder ? '보이지 않는 상자라 안에 보이는 것의 위치로 비교함' : '보이지 않는 상자이고 시안에서 크기를 고정하지 않음';
     design.excluded = {
       ...design.excluded,
-      [`box.${key}`]: `보이지 않는 상자이고 시안에서 크기를 고정하지 않음(시안 ${px(wanted)}, 화면 ${px(actual)})`,
+      [`box.${key}`]: `${reason}(시안 ${px(wanted)}, 화면 ${px(actual)})`,
     };
   }
 }
@@ -532,8 +625,7 @@ function toRenderedSpec(
   design: StyleSpec,
   element: Measured,
   fonts: UsedFont[],
-  isShared: boolean,
-  hasUnknownWidth: boolean,
+  line: LineFit,
 ): StyleSpec {
   const { box, text, shadow, background, backdrop, hasBackgroundImage, opacity } = element;
   const unsupported: Record<string, string> = {};
@@ -541,7 +633,7 @@ function toRenderedSpec(
 
   if (node.type === 'TEXT') {
     if (text) {
-      const across = placeAcross(node, design, element, text, hasUnknownWidth);
+      const across = placeAcross(node, design, element, text, line);
       const down = hasLineHeight(node) ? text : box;
       spec.box = { x: across.x, width: across.width, y: down.y, height: down.height };
     } else {
@@ -552,7 +644,7 @@ function toRenderedSpec(
     const fontFamily = renderedFont(design.typography?.fontFamily, element.fontFamily, fonts);
     spec.typography = { fontFamily, fontSize, fontWeight, lineHeight, letterSpacing, color };
     // 버튼처럼 상자와 글자가 한 요소면 배경과 테두리는 상자 레이어에서 비교한다.
-    if (isShared) return spec;
+    if (line.isShared) return spec;
   } else if (design.radius) {
     const [topLeft, topRight, bottomRight, bottomLeft] = element.radius.map(([horizontal]) => horizontal);
     spec.radius = matchPill(design, { topLeft, topRight, bottomRight, bottomLeft }, box);
@@ -567,8 +659,36 @@ function toRenderedSpec(
   spec.fill = { background: showsBackdrop ? backdrop : background };
   if (hasBackgroundImage) unsupported['fill.background'] = '배경 이미지나 그라데이션';
   readLines(design, element, spec, unsupported);
+  if (design.fill && !design.border && isFilledByBorder(element)) {
+    spec.fill = { background: Object.values(element.border)[0]?.color };
+    spec.border = undefined;
+  }
   spec.shadow = shadow;
   return spec;
+}
+
+/** <hr>처럼 한 가지 색의 테두리로만 채워진 요소인지. 같은 색을 칠한 상자와 똑같이 보인다. */
+function isFilledByBorder({ box, border, borderStyles, background, hasBackgroundImage }: Measured): boolean {
+  const { top, right, bottom, left } = border;
+  const [first, ...rest] = Object.values(border);
+  if (!first || background || hasBackgroundImage || borderStyles.some((style) => style !== 'solid')) return false;
+  const isCovered = (size: number, start?: BorderSide, end?: BorderSide) => (start?.width ?? 0) + (end?.width ?? 0) >= size;
+  return rest.every(({ color }) => isSameColor(color, first.color)) && (isCovered(box.height, top, bottom) || isCovered(box.width, left, right));
+}
+
+interface LineFit {
+  /** 글자가 상자와 한 요소인지 */
+  isShared: boolean;
+  /** 글자 칸의 폭을 요소에서 알 수 없는지 */
+  hugsLine: boolean;
+  /** 글자 칸의 폭이 눈에 보이지 않는지 */
+  hidesWidth: boolean;
+}
+
+/** 줄바꿈되거나 잘리지 않은 한 줄 글자인지. 글자가 같은 자리에 있으면 글자 칸의 폭은 달라도 똑같이 보인다. */
+function isWholeLine(node: FigmaNode, { box, padding, text, lines, clips }: Measured): boolean {
+  if (node.type !== 'TEXT' || !text || lines !== 1 || !isSingleLine(node)) return false;
+  return !clips || text.x + text.width <= box.x + box.width - padding.right;
 }
 
 /** 한 줄 글자를 담은 요소가 글자만큼만 넓은지. 부모가 자리를 정해 주면 글자 칸이 시안보다 좁아도 똑같이 보인다. */
@@ -579,23 +699,23 @@ function shrinksToLine(node: FigmaNode, design: StyleSpec, { box, text, lines }:
 
 /**
  * 글자가 놓인 가로 위치. 폭이 정해진 글자 칸은 시안의 정렬대로 글자를 놓았을 때 칸이 있을 자리로 바꾼다.
- * 상자와 한 요소이거나 글자만큼만 넓은 요소에서는 글자 칸의 폭을 알 수 없으므로 시안의 폭을 쓴다.
+ * 글자 칸의 폭을 알 수 없거나 눈에 보이지 않으면 시안의 폭을 쓴다.
  */
 function placeAcross(
   node: FigmaNode,
   design: StyleSpec,
   { box, padding, clips }: Measured,
   text: Rect,
-  hasUnknownWidth: boolean,
+  { hugsLine, hidesWidth }: LineFit,
 ): Pick<Rect, 'x' | 'width'> {
   if (design.hugsText) return text;
-  const width = (hasUnknownWidth && design.box?.width) || box.width;
+  const width = (hidesWidth && design.box?.width) || box.width;
   // 말줄임으로 잘린 글자도 폭은 잘리기 전 값으로 재진다.
   const end = clips ? Math.min(text.x + text.width, box.x + box.width - padding.right) : text.x + text.width;
   const shift = { CENTER: 0.5, RIGHT: 1 }[node.style?.textAlignHorizontal ?? ''] ?? 0;
   const x = text.x + (end - text.x - width) * shift;
   // 시안의 글자 칸이 글자에 딱 맞으면 다음 레이어까지의 간격도 글자 끝에서 잰다.
-  const isSnug = hasUnknownWidth && Math.abs(text.width - width) <= DEFAULT_TOLERANCE.hugTextWidth;
+  const isSnug = hugsLine && Math.abs(text.width - width) <= DEFAULT_TOLERANCE.hugTextWidth;
   return { x, width: isSnug ? text.width : width };
 }
 
@@ -655,38 +775,58 @@ function placeRelative(
   ancestor: Placed | undefined,
   previous: Placed | undefined,
 ): string | undefined {
-  const place = (box: Rect, of: 'design' | 'rendered') => ({
-    ...box,
-    x: ancestor && box.x - ancestor[of].x,
-    y: ancestor && box.y - ancestor[of].y,
-  });
-  const designBox = place(current.design, 'design');
-  const renderedBox = place(current.rendered, 'rendered');
-  design.box = designBox;
-  rendered.box = renderedBox;
-  if (!ancestor) return undefined;
-
-  if (design.hugsText && designBox.x !== undefined && renderedBox.x !== undefined) {
-    // 글자 폭이 조금 다르면 가운데·오른쪽 정렬에서 왼쪽 끝이 밀린다. 세 기준 중 가장 잘 맞는 것으로 잰다.
-    const shift = renderedBox.x - designBox.x;
-    const wider = renderedBox.width - designBox.width;
-    const [closest = shift] = [shift, shift + wider / 2, shift + wider].sort((a, b) => Math.abs(a) - Math.abs(b));
-    renderedBox.x = designBox.x + closest;
+  design.box = { ...current.design };
+  rendered.box = { ...current.rendered };
+  if (!ancestor) {
+    for (const spec of [design, rendered]) spec.box = { ...spec.box, x: undefined, y: undefined };
+    return undefined;
   }
 
   const isRow = parent?.layoutMode === 'HORIZONTAL';
   const isStack = isRow || parent?.layoutMode === 'VERTICAL';
   // 양끝 정렬의 간격은 글자 폭에 따라 달라지므로 위치로 비교한다.
-  if (!previous || !isStack || parent?.layoutWrap === 'WRAP' || parent?.primaryAxisAlignItems === 'SPACE_BETWEEN') {
-    return ancestor.node.name;
+  const isSpaced = previous && isStack && parent?.layoutWrap !== 'WRAP' && parent?.primaryAxisAlignItems !== 'SPACE_BETWEEN';
+  const flow = isSpaced ? (isRow ? 'x' : 'y') : undefined;
+
+  for (const axis of ['x', 'y'] as const) {
+    const before = axis === flow ? previous : undefined;
+    // 앞 레이어의 끝이 보이지 않으면 어디에 맞춰 놓였는지 알 수 없으므로, 앞 레이어의 이동량과도 견준다.
+    const isLoose = before && (before.isHolder || (axis === 'x' && before.hidesWidth));
+    const isStacked = axis === 'y' && parent?.layoutMode === 'VERTICAL' && (parent.children ?? []).filter(isDrawn).length > 1;
+    const isFlexible = !isStacked && (!before || isLoose) && (current.isHolder || (axis === 'x' && design.hugsText));
+    const own = shiftOf(current, axis);
+    const base = shiftOf(before ?? ancestor, axis);
+    const bases = before ? (isLoose ? [base.end, base.start] : [base.end]) : [base.start];
+    const inside = current.isHolder ? bases.filter((base) => (base - own.start) * (base - own.end) <= 0) : [];
+    const [shift, from] = closest(isFlexible ? [own.start, (own.start + own.end) / 2, own.end, ...inside] : [own.start], bases);
+    const size = axis === 'x' ? 'width' : 'height';
+    if (before) {
+      design.gap = current.design[axis] - before.design[axis] - before.design[size];
+      rendered.gap = design.gap + shift - from;
+      design.box[axis] = rendered.box[axis] = undefined;
+    } else {
+      design.box[axis] = current.design[axis] - ancestor.design[axis];
+      rendered.box[axis] = design.box[axis]! + shift - from;
+    }
+    if (current.isHolder) {
+      // 안에 든 것은 여기서 고른 이동량을 기준으로 재야, 묶음에서 넘어간 차이가 안에서 드러난다.
+      current.rendered = { ...current.rendered, [axis]: current.design[axis] + shift, [size]: current.design[size] + own.end - shift };
+    }
   }
-  const [start, size] = isRow ? (['x', 'width'] as const) : (['y', 'height'] as const);
-  const gap = (of: 'design' | 'rendered') => current[of][start] - previous[of][start] - previous[of][size];
-  design.gap = gap('design');
-  rendered.gap = gap('rendered');
-  designBox[start] = undefined;
-  renderedBox[start] = undefined;
-  return `${ancestor.node.name}, 간격은 ${previous.node.name}부터`;
+  return flow ? `${ancestor.node.name}, 간격은 ${previous!.node.name}부터` : ancestor.node.name;
+}
+
+/** 시안에서 벗어난 px. 시작은 왼쪽이나 위, 끝은 오른쪽이나 아래 가장자리다. */
+function shiftOf({ design, rendered }: Placed, axis: 'x' | 'y'): { start: number; end: number } {
+  const size = axis === 'x' ? 'width' : 'height';
+  const start = rendered[axis] - design[axis];
+  return { start, end: start + rendered[size] - design[size] };
+}
+
+/** 글자 폭이 조금 다르면 가운데나 오른쪽 정렬에서 왼쪽 끝이 밀린다. 어느 쪽에 맞춘 것인지 알 수 없으므로 차이가 가장 작은 쌍을 고른다. */
+function closest(shifts: number[], bases: number[]): [number, number] {
+  const pairs = shifts.flatMap((shift) => bases.map((base): [number, number] => [shift, base]));
+  return pairs.reduce((best, pair) => (Math.abs(pair[0] - pair[1]) < Math.abs(best[0] - best[1]) ? pair : best));
 }
 
 function heightRounding(node: FigmaNode, parent: FigmaNode | undefined): number {
