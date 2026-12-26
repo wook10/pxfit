@@ -6,7 +6,7 @@ import { chromium, type CDPSession, type Page } from 'playwright';
 import { compareSpecs, DEFAULT_TOLERANCE, type Finding, type Status } from './compare.ts';
 import type { CheckInput } from './config.ts';
 import { hasLineHeight, isDrawn, isGraphic, isHugText, isPicture, isSingleLine, textRounding, toStyleSpec, type FigmaNode } from './figma.ts';
-import { forceStates, measure, settle, usedFonts, type Measured, type Rect, type UsedFont } from './measure.ts';
+import { forceStates, markTexts, measure, settle, usedFonts, type Measured, type Rect, type UsedFont } from './measure.ts';
 import { comparePixels, type PixelResult, type Region } from './pixels.ts';
 import { imagePathOf, type Snapshot } from './snapshot.ts';
 import type { StyleSpec } from './spec.ts';
@@ -172,6 +172,7 @@ async function measureNodes(
   mapping: Mapping,
 ): Promise<Map<string, Match>> {
   const matches = new Map<string, Match>();
+  await markTexts(page, nodes.filter(({ type }) => type === 'TEXT').map(({ id }) => selectorOf(mapping, id)));
   for (const { id, type } of nodes) {
     const selector = selectorOf(mapping, id);
     const elements = await measure(page, selector);
@@ -263,6 +264,7 @@ function compareTree(
       result.layers.push({ ...layer, findings: [{ path: 'layer', status: 'note', reason: skip }] });
       coversChildren = 'all';
     } else if (element && elements.length === 1) {
+      const isInvisible = !isVisibleContent(node, design) && !pictureFinding;
       const boxes = boxesOf.get(element.key) ?? [];
       const isPaintedElsewhere = node.type !== 'TEXT' && mergePaints(node, design, boxes, root);
       const rendered = toRenderedSpec(node, design, element, fonts, node.type === 'TEXT' && boxes.length > 0);
@@ -281,6 +283,7 @@ function compareTree(
         'box.y': error,
         gap: parent?.layoutMode === 'VERTICAL' ? error + (previous?.error ?? 0) : 0,
       };
+      if (isInvisible) excludeFlexibleSize(node, design, rendered);
       if (isCentered) for (const spec of [design, rendered]) spec.box = { ...spec.box, height: undefined };
       design.excluded = { ...design.excluded, ...skip };
       // 그림으로 비교한 칠과 선은 수치로 비교하지 못했다고 다시 알리지 않는다.
@@ -370,6 +373,23 @@ function excludePictures(node: FigmaNode, design: StyleSpec) {
     if (reason === undefined) continue;
     design.excluded[path] = `이미지나 그라데이션은 비교하지 않음(${reason})`;
     delete unsupported[path];
+  }
+}
+
+/** 내용이나 부모에 맞춰 정해진 크기는 디자이너가 지정한 값이 아니므로, 칠이 없는 상자에서는 달라도 실패로 치지 않는다. */
+function excludeFlexibleSize(node: FigmaNode, design: StyleSpec, rendered: StyleSpec) {
+  const sizings = { width: node.layoutSizingHorizontal, height: node.layoutSizingVertical };
+  for (const key of ['width', 'height'] as const) {
+    const wanted = design.box?.[key];
+    const actual = rendered.box?.[key];
+    if (sizings[key] !== 'HUG' && sizings[key] !== 'FILL') continue;
+    const limit = key === 'width' && design.hugsText ? DEFAULT_TOLERANCE.hugTextWidth : DEFAULT_TOLERANCE.geometry;
+    if (wanted === undefined || actual === undefined || Math.abs(wanted - actual) <= limit) continue;
+    const px = (value: number) => `${Math.round(value * 100) / 100}px`;
+    design.excluded = {
+      ...design.excluded,
+      [`box.${key}`]: `보이지 않는 상자이고 시안에서 크기를 고정하지 않음(시안 ${px(wanted)}, 화면 ${px(actual)})`,
+    };
   }
 }
 

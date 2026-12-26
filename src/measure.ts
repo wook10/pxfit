@@ -74,6 +74,17 @@ export async function settle(page: Page): Promise<void> {
   });
 }
 
+/** 글자 레이어와 연결된 요소를 기억해 둔다. 이 요소를 감싼 글자를 잴 때는 안쪽 글자를 뺀다. */
+export async function markTexts(page: Page, selectors: string[]): Promise<void> {
+  for (const selector of selectors) {
+    await page.locator(selector).evaluateAll((elements) => {
+      const store = globalThis as typeof globalThis & { __pxlintTexts?: Set<Element> };
+      store.__pxlintTexts ??= new Set();
+      for (const element of elements) store.__pxlintTexts.add(element);
+    });
+  }
+}
+
 /** 셀렉터에 맞는 요소를 모두 잰다. */
 export function measure(page: Page, selector: string): Promise<Measured[]> {
   return page.locator(selector).evaluateAll(measureInPage);
@@ -119,8 +130,9 @@ async function nodeIdOf(cdp: CDPSession, locator: Locator): Promise<number> {
 
 // 브라우저 안에서 실행되므로 이 함수 밖의 값은 쓸 수 없다.
 function measureInPage(elements: Element[]): Measured[] {
-  const store = globalThis as typeof globalThis & { __pxlintMeasured?: Element[] };
+  const store = globalThis as typeof globalThis & { __pxlintMeasured?: Element[]; __pxlintTexts?: Set<Element> };
   const measured = (store.__pxlintMeasured ??= []);
+  const linkedTexts = store.__pxlintTexts ?? new Set<Element>();
   const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
 
   const toColor = (css: string): RGBA => {
@@ -141,13 +153,41 @@ function measureInPage(elements: Element[]): Measured[] {
     height: bottom - top,
   });
 
-  const measureText = (element: Element, lineHeight: number | undefined, letterSpacing: number): { rect: Rect; lines: number } | undefined => {
-    const rects: DOMRect[] = [];
+  const textNodesOf = (element: Element): Node[] => {
+    const nodes: Node[] = [];
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
-      if (!walker.currentNode.textContent?.trim()) continue;
+      let inner = walker.currentNode.parentElement;
+      while (inner && inner !== element && !linkedTexts.has(inner)) inner = inner.parentElement;
+      if (inner === element) nodes.push(walker.currentNode);
+    }
+    return nodes;
+  };
+
+  /** 입력칸의 글자는 문서에 없어 Range로 잴 수 없으므로, 칸의 안쪽과 글꼴로 자리를 구한다. */
+  const measureField = (field: HTMLInputElement, content: string, style: CSSStyleDeclaration): Rect | undefined => {
+    const fieldStyle = getComputedStyle(field);
+    const { textAlign, direction, lineHeight: declared } = fieldStyle;
+    const inset = (side: 'Left' | 'Top' | 'Bottom') => parseFloat(fieldStyle[`padding${side}`]) + parseFloat(fieldStyle[`border${side}Width`]);
+    if (!content || direction !== 'ltr' || !['start', 'left'].includes(textAlign)) return undefined;
+    const rect = field.getBoundingClientRect();
+    const left = rect.left + inset('Left');
+    const top = rect.top + inset('Top');
+    const height = rect.height - inset('Top') - inset('Bottom');
+    const lineHeight = declared === 'normal' ? height : parseFloat(declared);
+    context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    context.letterSpacing = style.letterSpacing === 'normal' ? '0px' : style.letterSpacing;
+    const width = context.measureText(content).width - (parseFloat(style.letterSpacing) || 0);
+    const y = top + (height - lineHeight) / 2;
+    return toRect(left, y, left + width, y + lineHeight);
+  };
+
+  const measureText = (element: Element, lineHeight: number | undefined, letterSpacing: number): { rect: Rect; lines: number } | undefined => {
+    const rects: DOMRect[] = [];
+    for (const node of textNodesOf(element)) {
+      if (!node.textContent?.trim()) continue;
       const range = document.createRange();
-      range.selectNodeContents(walker.currentNode);
+      range.selectNodeContents(node);
       rects.push(...[...range.getClientRects()].filter(({ width }) => width > 0));
     }
     const [first] = rects;
@@ -222,18 +262,23 @@ function measureInPage(elements: Element[]): Measured[] {
     };
 
     const background = toColor(style.backgroundColor);
+    const field = element instanceof HTMLInputElement && /^(text|search|email|tel|url|number)$/.test(element.type) ? element : undefined;
+    const textStyle = field && !field.value ? getComputedStyle(field, '::placeholder') : style;
+    const content = field ? field.value || field.placeholder : textNodesOf(element).map(({ textContent }) => textContent).join('');
+    // 크롬은 안내 글자의 행간을 늘 normal로 알려주므로 입력칸의 값을 쓴다.
     const lineHeight = style.lineHeight === 'normal' ? undefined : parseFloat(style.lineHeight);
-    const letterSpacing = style.letterSpacing === 'normal' ? 0 : parseFloat(style.letterSpacing);
-    const { rect: text, lines = 0 } = measureText(element, lineHeight, letterSpacing) ?? {};
-    const line = text && lineBox(element, text);
+    const letterSpacing = textStyle.letterSpacing === 'normal' ? 0 : parseFloat(textStyle.letterSpacing);
+    const fieldText = field && measureField(field, content, textStyle);
+    const { rect: text, lines = 0 } = fieldText ? { rect: fieldText, lines: 1 } : (measureText(element, lineHeight, letterSpacing) ?? {});
+    const line = text && !field && lineBox(element, text);
     if (!measured.includes(element)) measured.push(element);
     return {
       key: measured.indexOf(element),
       box,
       lines,
-      content: element.textContent ?? '',
+      content,
       text: text && { ...text, ...line },
-      textError: text && !line ? 0.5 : 0,
+      textError: text && !line && !field ? 0.5 : 0,
       opacity,
       radius: [
         style.borderTopLeftRadius,
@@ -250,12 +295,12 @@ function measureInPage(elements: Element[]): Measured[] {
           ? { width: outlineWidth, color: outlineColor, style: style.outlineStyle, offset: parseFloat(style.outlineOffset) }
           : undefined,
       shadow: toShadows(style.boxShadow),
-      fontFamily: style.fontFamily,
-      fontSize: parseFloat(style.fontSize),
-      fontWeight: Number(style.fontWeight),
+      fontFamily: textStyle.fontFamily,
+      fontSize: parseFloat(textStyle.fontSize),
+      fontWeight: Number(textStyle.fontWeight),
       lineHeight,
       letterSpacing,
-      color: toColor(style.color),
+      color: toColor(textStyle.color),
     };
   });
 }
