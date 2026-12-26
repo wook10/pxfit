@@ -131,14 +131,15 @@ describe('check', { concurrency: 4 }, () => {
         .join('')}</div>`;
     assert.deepEqual(paths(await run(page([column('1:5', 0)]), lines()), 'fail'), []);
     const taller = await run(page([column('1:5', 0)]), lines('padding-bottom:1px'));
-    assert.deepEqual(paths(taller, 'fail'), ['1:5 box.height', '1:51 gap', '1:52 gap']);
+    assert.deepEqual(paths(taller, 'fail'), ['1:51 gap', '1:52 gap']);
+    assert.ok(paths(taller, 'note').includes('1:5 box.height'));
 
     const auto = column('1:5', 0);
     for (const child of auto.children!) child.style = { ...child.style, lineHeightPx: undefined, lineHeightAuto: true };
     const result = await run(page([auto]), lines());
     assert.deepEqual(paths(result, 'fail'), []);
     assert.ok(paths(result, 'note').includes('1:50 typography.lineHeight'));
-    assert.deepEqual(paths(await run(page([auto]), lines('padding-bottom:2px')), 'fail').at(0), '1:5 box.height');
+    assert.deepEqual(paths(await run(page([auto]), lines('padding-bottom:2px')), 'fail'), ['1:51 gap', '1:52 gap']);
   });
 
   it('버튼 하나에 상자와 글자 레이어를 함께 연결한다', async () => {
@@ -240,7 +241,7 @@ describe('check', { concurrency: 4 }, () => {
       children: [label],
     });
     const html = '<div data-figma-id="1:2" style="width:fit-content"><p data-figma-id="1:3">Save</p></div>';
-    const without = ['1:2 box.width', '1:3 box.width', '1:3 typography.fontFamily'];
+    const without = ['1:3 box.width', '1:3 typography.fontFamily'];
     assert.deepEqual(paths(await run(page([wrapper]), html), 'fail'), without);
 
     const replaced = await run(page([wrapper]), html, {}, { 'Design Font': fontFamily });
@@ -345,6 +346,39 @@ describe('check', { concurrency: 4 }, () => {
     assert.deepEqual(paths(await run(design, html('#000'), mapping), 'fail'), []);
     assert.deepEqual(paths(await run(design, html('#111'), mapping), 'fail'), ['1:3 fill.background']);
     assert.deepEqual(paths(await run(design, html('none'), mapping), 'fail'), ['1:3 fill.background']);
+  });
+
+  it('칠이 없는 상자는 시안에서 고정한 크기만 비교한다', async () => {
+    const html = '<div data-figma-id="1:2" style="width:120px;height:50px;border:0 solid red"></div>';
+    const sized = (sizing: 'HUG' | 'FILL' | 'FIXED', changes: Partial<FigmaNode> = {}) =>
+      page([box('1:2', 0, { fills: [], layoutSizingHorizontal: sizing, layoutSizingVertical: sizing, ...changes })]);
+    const size = ['1:2 box.width', '1:2 box.height'];
+    for (const sizing of ['HUG', 'FILL'] as const) {
+      const result = await run(sized(sizing), html);
+      assert.deepEqual([paths(result, 'fail'), paths(result, 'note').sort()], [[], [...size].sort()]);
+    }
+    assert.deepEqual(paths(await run(sized('FIXED'), html), 'fail'), size);
+    const painted = sized('FILL', { fills: [solid(255, 0, 0)] });
+    assert.deepEqual(paths(await run(painted, html.replace('border:0 solid red', 'background:red')), 'fail'), size);
+  });
+
+  it('글자 안에 따로 연결한 글자가 있으면 빼고 재고, 연결하지 않았으면 함께 잰다', async () => {
+    const html = '<h2 data-figma-id="1:2" style="display:flex;gap:6px;font:inherit">Save <span data-figma-id="1:3">Save</span></h2>';
+    const inner = text('1:3', textWidth + 6, 0);
+    assert.deepEqual(paths(await run(page([text('1:2', 0, 0), inner]), html), 'fail'), []);
+    const both = await run(page([text('1:2', 0, 0), inner]), html, { '1:3': 'b' });
+    assert.ok(paths(both, 'fail').includes('1:2 box.width'));
+    assert.ok(paths(both, 'unchecked').includes('1:2 text'));
+  });
+
+  it('입력칸은 비어 있으면 안내 글자를, 채워져 있으면 입력한 글자를 비교한다', async () => {
+    const design = page([text('1:2', 8, 11)]);
+    const field = (attributes: string, color: string, padding = 8) => `<style>input::placeholder{color:${color}}</style>
+      <input data-figma-id="1:2" ${attributes} style="display:block;width:200px;height:42.4px;border:0;background:none;padding:0 ${padding}px;font:inherit;color:#00f">`;
+    const same = await run(design, field('placeholder="Save"', '#000'));
+    assert.deepEqual([paths(same, 'fail'), paths(same, 'unchecked')], [[], []]);
+    assert.deepEqual(paths(await run(design, field('placeholder="Save"', '#f00', 12)), 'fail'), ['1:2 box.x', '1:2 typography.color']);
+    assert.deepEqual(paths(await run(design, field('placeholder="x" value="Save"', '#000')), 'fail'), ['1:2 typography.color']);
   });
 
   it('비교하지 못한 것이 남으면 통과가 아니라 확인 필요이고, 이유를 적으면 통과한다', async () => {
