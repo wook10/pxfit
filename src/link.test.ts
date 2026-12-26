@@ -87,6 +87,14 @@ describe('linkLayers', () => {
     assert.deepEqual(Object.keys(links).sort(), ['a', 'a-title', 'root']);
   });
 
+  it('1px 구분선은 찾고, 낭독기용으로 숨긴 1px 글자에는 연결하지 않는다', async () => {
+    const root = design(text('a', '축제', 0, 0), box('line', [0, 40, 300, 1], [], { fills }), text('b', '저장', 0, 60));
+    const html = `<p id="a">축제</p><hr id="line" style="width:300px;height:1px;margin-top:20px;border:0;background:#000">
+      <span style="position:absolute;width:1px;height:1px;overflow:hidden">저장</span>`;
+    const { root: whole, ...links } = await link(root, html);
+    assert.deepEqual(links, { a: 'a', line: 'line' });
+  });
+
   it('시안이 화면의 일부면 그 부분을 전체로 찾고, 글자가 하나도 없으면 연결하지 않는다', async () => {
     const part = card('a', '축제', 0);
     assert.equal((await link(part, `${cardHtml('a', '축제')}<p>다른 내용</p>`, { isFullPage: false })).a, 'a');
