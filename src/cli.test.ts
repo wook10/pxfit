@@ -77,3 +77,39 @@ describe('설정 파일로 check', () => {
     assert.equal((await run([{ url: page(60), snapshot: 'pc.json' }], '--viewport', '10x10')).status, 1);
   });
 });
+
+describe('도움말과 오류', () => {
+  let dir: string;
+  before(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'pxlint-'));
+    await writeFile(join(dir, 'pc.json'), JSON.stringify(design('1:1', 1200, 80)));
+  });
+  after(() => rm(dir, { recursive: true }));
+
+  const run = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args], { cwd: dir, encoding: 'utf8' });
+
+  it('--help와 -h는 사용법을 보여주고 성공한다', () => {
+    for (const args of [['--help'], ['-h'], ['check', '--help']]) {
+      const { status, stdout, stderr } = run(...args);
+      assert.match(stdout, /^사용법:/);
+      assert.equal(stderr, '');
+      assert.equal(status, 0);
+    }
+  });
+
+  it('잘못 쓰면 코드 위치 없이 이유만 알려주고 실패한다', () => {
+    const cases: [string[], RegExp][] = [
+      [['--hepl'], /--hepl[^]*사용법:/],
+      [['check', page(60), 'pc.json', '--viewport', 'abc'], /^--viewport는 1920x1080처럼 적어 주세요: abc\n$/],
+      [['check', page(60), 'none.json'], /^파일이 없습니다: none\.json\n$/],
+      [['check', page(60), 'pc.json', '--map', 'none.json'], /^파일이 없습니다: none\.json\n$/],
+      [['check', 'http://localhost:1', 'pc.json'], /^화면을 열 수 없습니다\. 서버가 켜져 있고 주소가 맞는지 확인하세요: http:\/\/localhost:1\n.*net::ERR_\S+.*\n$/],
+    ];
+    for (const [args, message] of cases) {
+      const { status, stderr } = run(...args);
+      assert.match(stderr, message);
+      assert.doesNotMatch(stderr, /^ +at /m);
+      assert.equal(status, 1);
+    }
+  });
+});
