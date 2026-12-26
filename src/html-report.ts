@@ -2,7 +2,7 @@ import { verdictOf, type CheckResult, type LayerResult, type Verdict } from './c
 import type { Finding, Status } from './compare.ts';
 import type { Rect } from './measure.ts';
 import { pngSize } from './pixels.ts';
-import { format, VERDICTS } from './report.ts';
+import { countAutoLinked, format, VERDICTS } from './report.ts';
 import { formatColor, isRGBA, type Leaf } from './spec.ts';
 
 export interface Screen {
@@ -75,7 +75,7 @@ function renderScreen(screen: Screen, index: number): string {
   const variables = [variable('rendered', images.rendered), ...(images.design ? [variable('design', images.design)] : [])];
 
   return `<section id="s${index}" style="${variables.join(';')}">${heading}
-  <p>통과 ${counts.pass} · 실패 ${counts.fail} · 미검사 ${counts.unchecked} · 참고 ${counts.note} · 연결 안 된 레이어 ${unmapped.length} (빈 묶음 ${unmappedOther})</p>
+  <p>통과 ${counts.pass} · 실패 ${counts.fail} · 미검사 ${counts.unchecked} · 참고 ${counts.note} · 자동 연결 ${countAutoLinked(outcome)} · 연결 안 된 레이어 ${unmapped.length} (빈 묶음 ${unmappedOther})</p>
   <div class="pictures">${picture('design', '시안')}${picture('rendered', '화면')}</div>
   ${images.design ? '' : '<p><small>저장된 시안 그림이 없어 화면만 보여줍니다.</small></p>'}
   ${failures.map((layer, i) => renderFailure(layer, `s${index}-${i}`, i + 1, images)).join('\n')}
@@ -85,10 +85,10 @@ function renderScreen(screen: Screen, index: number): string {
 </section>`;
 }
 
-function renderFailure({ id, name, selector, origin, findings, boxes }: LayerResult, anchor: string, number: number, images: CheckResult['images']): string {
+function renderFailure({ id, name, selector, isAutoLinked, origin, findings, boxes }: LayerResult, anchor: string, number: number, images: CheckResult['images']): string {
   const failed = findings.filter(({ status }) => status === 'fail');
   const isPictureWrong = failed.some(({ path }) => path === 'pixels');
-  return `<article id="${anchor}"><h3><b>${number}</b> ${escape(name)} <small>${escape(id)} · <code>${escape(selector)}</code></small></h3>
+  return `<article id="${anchor}"><h3><b>${number}</b> ${escape(name)} <small>${escape(id)} · <code>${escape(selector)}</code>${isAutoLinked ? ' · 자동 연결' : ''}</small></h3>
   <div class="scroll"><table><thead><tr><th>항목<th>시안<th>화면<th>차이</thead>
   <tbody>${failed.map((finding) => renderFinding(finding, origin)).join('')}</tbody></table></div>
   ${isPictureWrong && boxes && images.design ? `<div class="crops">${crop('design', '시안', images.design, boxes)}${crop('rendered', '화면', images.rendered, boxes)}</div>` : ''}

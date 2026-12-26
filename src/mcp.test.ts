@@ -109,7 +109,14 @@ describe('mcp', () => {
 
   it('연결하지 않은 레이어를 실패가 없어도 알려준다', async () => {
     assert.deepEqual((await checkPage('')).unmapped, ['Box 1:3 (1:3)']);
-    assert.deepEqual((await checkPage('', '9:9')).unmapped, ['Box 1:2 (1:2)', 'Box 1:3 (1:3)']);
+    assert.deepEqual((await checkPage('top:200px', '9:9')).unmapped, ['Box 1:2 (1:2)', 'Box 1:3 (1:3)']);
+  });
+
+  it('자동으로 연결한 요소의 고칠 값에는 표시를 붙인다', async () => {
+    const { fixes } = await checkPage('background:#010000', '9:9');
+    assert.deepEqual(fixes, [
+      { layer: 'Box 1:2 (1:2)', selector: 'body > div:nth-child(1) > div:nth-child(1)', autoLinked: true, css: 'background-color', expected: '#000000', actual: '#010000' },
+    ]);
   });
 
   it('실패한 호출의 이유를 AI가 읽을 수 있게 돌려주고 서버는 계속 동작한다', async () => {
